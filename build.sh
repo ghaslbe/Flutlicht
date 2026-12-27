@@ -19,7 +19,7 @@ cat > $APP/Contents/Info.plist <<'P'
 <key>CFBundleIdentifier</key><string>local.flutlicht.game</string>
 <key>CFBundleName</key><string>Flutlicht</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleShortVersionString</key><string>0.2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.sports-games</string>
 <key>GCSupportsControllerUserInteraction</key><true/>
