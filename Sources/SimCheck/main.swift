@@ -60,7 +60,7 @@ func play(_ k: Int, difficulty: Int, fuzz: Bool) -> Report {
     r.result = "\(m.score[0]):\(m.score[1])"
     if m.scorers.count != m.score[0] + m.score[1] { r.failures.append("Partie \(k): Torliste falsch") }
     func add(_ key: String, _ v: Double) { r.sum[key, default: 0] += v }
-    add("Tore", Double(m.score[0] + m.score[1])); add("Heimtore", Double(m.score[0])); add("Schüsse Gast", Double(m.stats[1].shots)); add("Ballbesitz Gast %", 100 * m.stats[1].possession / (m.stats[0].possession + m.stats[1].possession))
+    add("Tore", Double(m.score[0] + m.score[1])); add("Heimtore", Double(m.score[0])); add("Passquote Heim %", 100 * Double(m.stats[0].completed) / Double(max(1, m.stats[0].passes))); add("Schüsse Gast", Double(m.stats[1].shots)); add("Ballbesitz Gast %", 100 * m.stats[1].possession / (m.stats[0].possession + m.stats[1].possession))
     add("Spielanteil", Double(playSteps) / Double(steps))
     for s in m.stats {
         add("Schüsse", Double(s.shots)); add("aufs Tor", Double(s.onTarget)); add("Paraden", Double(s.saves))

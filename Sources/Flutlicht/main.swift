@@ -147,7 +147,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     }
 
     private func handle(_ e: MatchEvent) {
-        if case .cut = e { renderer.cut(); return }
+        if case .cut = e { renderer.cut() }
         if demo { return }
         sound?.handle(e, match); rumble(e)
         switch e {
@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let args = CommandLine.arguments
         func arg(_ k: String) -> String? { args.firstIndex(of: k).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         let shot = arg("--shot")
-        game = Game(silent: shot != nil)
+        game = Game(silent: shot != nil && !args.contains("--log-voice"))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 810), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Flutlicht"; window.contentMinSize = NSSize(width: 1100, height: 700); window.collectionBehavior = [.fullScreenPrimary]
         overlay = NSHostingView(rootView: HUDView(m: game.hud))

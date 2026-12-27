@@ -115,7 +115,8 @@ public enum Phase {
 
 public enum MatchEvent {
     case kick(Double), bounce(Double), post, save, tackle, whistle(Int), goal(Int), nearMiss, cut
-    case sitter, wild, badPass   // Großchance vergeben, Schuss weit daneben, Fehlpass
+    case sitter, wild            // Großchance vergeben, Schuss weit daneben
+    case badPass(Int)            // Fehlpass dieses Spielers
     case control(Int)        // Spieler hat den Ball angenommen
     case message(String)
 }

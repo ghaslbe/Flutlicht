@@ -315,7 +315,10 @@ public final class Match {
         return range(players[i].team).filter { $0 != i && !players[$0].isKeeper }.min { cost($0) < cost($1) }
         func cost(_ m: Int) -> Double {
             let v = players[m].pos - players[i].pos, dist = len(v)
-            return angleBetween(v, aim) * 26 + abs(dist - (kind == .ground ? 13 : 24)) * 0.35 + (dist < 4 ? 8 : 0)
+            // Die Stickrichtung entscheidet; bei ähnlicher Richtung gewinnt der freie, erreichbare Mitspieler.
+            let marked = max(0, 3 - nearestOpponent(m)) * 1.8
+            let blocked = kind == .lob ? 0 : range(1 - players[i].team).map { max(0, 1.8 - distToSegment(players[$0].pos, players[i].pos + norm(v), players[m].pos)) }.max()! * 5
+            return angleBetween(v, aim) * 26 + abs(dist - (kind == .ground ? 13 : 24)) * 0.35 + (dist < 4 ? 8 : 0) + marked + blocked
         }
     }
 
@@ -353,16 +356,19 @@ public final class Match {
         to.x = clamp(to.x, -Field.hx + 1.5, Field.hx - 1.5); to.y = clamp(to.y, -Field.hz + 1.5, Field.hz - 1.5)
         if isThrow { let v = to - from; if len(v) > 24 { to = from + norm(v) * 24 } }
         let press = clamp(1.8 - nearestOpponent(i), 0, 1)
-        let err = (1.02 - p.passing * skill(t)) * (0.10 + 0.10 * press) * (kind == .lob ? 1.3 : 1)
+        let err = (1.02 - p.passing * skill(t)) * (0.10 + 0.10 * press) * (kind == .lob ? 1.3 : 1) * (inputs[t] != nil ? 0.4 : 1)     // Passhilfe für Menschen
         let v = rotate(to - from, rng.gauss() * err), d = max(len(v), 2) * (1 + rng.gauss() * err * 0.6)
         if kind == .lob {
             let (h, up) = launch(d, flight: flight, rise: isThrow ? -1.2 : 0.7)
             release(i, V3(norm(v).x * h, up, norm(v).y * h))
         } else {
-            let s = min((kind == .through ? 5.0 : 6.5) + Self.rollDrag * d + 1.0, 27)
+            let s = min((kind == .through ? 5.0 : 6.5) + Self.rollDrag * d + (inputs[t] != nil ? 2.8 : 1.0), 27)
             release(i, V3(norm(v).x * s, 0.4, norm(v).y * s))
         }
         intended = m; passFrom = i; shotLive = false
+        // Passhilfe: Der direkt davorstehende Gegner kommt nicht mehr an den Ball.
+        let late = ease(1 - t, [0.35, 0.25, 0], [0, 0, 0])
+        if late > 0 { for o in range(1 - t) where len(players[o].pos - p.pos) < 3 { players[o].touchBlock = max(players[o].touchBlock, late) } }
         stats[t].passes += 1
         if inputs[t] != nil { controlled[t] = m }
     }
@@ -456,7 +462,7 @@ public final class Match {
     func gain(_ i: Int) {
         let t = players[i].team
         if let f = passFrom, players[f].team == t, f != i { stats[t].completed += 1 }
-        if let f = passFrom, players[f].team != t { events.append(.badPass) }
+        if let f = passFrom, players[f].team != t { events.append(.badPass(f)) }
         ball.owner = i; ball.curve = 0
         events.append(.control(i))
         lastTouch = t; intended = nil; passFrom = nil; shotLive = false
@@ -613,7 +619,7 @@ public final class Match {
             if shotLive {
                 let wide = abs(p.z) > 9 || p.y > 6
                 if shotDist < 19 && lastTouch == attacker { events += [.sitter, .nearMiss] } else if wide { events.append(.wild) } else { events.append(.nearMiss) }
-            } else if passFrom != nil { events.append(.badPass) }
+            } else if let f = passFrom { events.append(.badPass(f)) }
             if lastTouch == attacker {
                 stop(Restart(kind: .goalKick, team: 1 - attacker, spot: V2(side * (Field.hx - 5.5), p.z > 0 ? 5 : -5)), after: 1.2)
             } else {
@@ -621,7 +627,7 @@ public final class Match {
                 stop(Restart(kind: .corner, team: attacker, spot: V2(side * (Field.hx - 0.3), (p.z > 0 ? 1 : -1) * (Field.hz - 0.3))), after: 1.2, message: "ECKE")
             }
         } else if abs(p.z) > Field.hz + Field.ballR {
-            if passFrom != nil { events.append(.badPass) }
+            if let f = passFrom { events.append(.badPass(f)) }
             stop(Restart(kind: .throwIn, team: 1 - lastTouch, spot: V2(clamp(p.x, -51, 51), p.z > 0 ? Field.hz : -Field.hz)), after: 0.9)
         }
     }
@@ -645,10 +651,12 @@ public final class Match {
             if b.y < 1.25, d < 0.8 {
                 let mate = intended.map { players[$0].team == p.team } ?? false
                 if shotLive && players[lastKicker].team == p.team && rel > 12 { players[i].touchBlock = 0.4; continue }
-                let chance = mate || rel < 9 ? 0.97 : clamp(1.25 - rel / 26, 0.2, 0.9) * (0.7 + 0.3 * p.defending)
-                if rng.next() < chance, rel < 21 { gain(i); return }
+                // Gegen Menschen fangen Computerspieler weniger Pässe ab.
+                let reach = passFrom != nil && !mate ? ease(p.team, [0.45, 0.6, 0.85], [1, 1, 1]) : 1
+                let chance = mate || rel < 9 ? 0.97 : clamp(1.25 - rel / 26, 0.2, 0.9) * (0.7 + 0.3 * p.defending) * reach
+                if rng.next() < (mate ? chance : min(chance, reach)), rel < 21 { gain(i); return }
                 players[i].touchBlock = 0.5
-                if rng.next() < 0.6 {     // abgefälscht
+                if rng.next() < 0.6 * reach {     // abgefälscht
                     lastTouch = p.team; shotLive = false; intended = nil; passFrom = nil
                     let v = rotate(bv.flat, rng.gauss() * 0.9) * rng.range(0.25, 0.6)
                     ball.vel = V3(v.x, rng.range(0.5, 4), v.y); ball.curve = 0

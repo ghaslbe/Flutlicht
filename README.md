@@ -18,6 +18,6 @@ Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). 
 | `Assets/audio` | erzeugte Sprach- und Tondateien |
 
 Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu --at 20 --seed 3`
-Controller-Diagnose: dasselbe Programm mit `--pads`.
+Controller-Diagnose: dasselbe Programm mit `--pads`. Sprecher-Protokoll: `--log-voice`.
 
 Der Kommentator ist eine KI-generierte Stimme (Qwen3-TTS, Stimme `daniel`), Geräusche und Musik stammen aus Stable Audio 3.

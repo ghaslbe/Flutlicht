@@ -10,9 +10,12 @@ final class Sound {
     private var pool: [AVAudioPlayerNode] = [], next = 0
     private var files: [String: AVAudioPCMBuffer] = [:]
     private var level: Float = 0.3, chantLevel: Float = 0, musicLevel: Float = 0
-    private var speakingUntil = Date.distantPast, speaking = Line.name, lastName = Date.distantPast, lastJoke = Date.distantPast, lastTalk = Date(), lastLine: [String: String] = [:]
+    private var speakingUntil = Date.distantPast, speaking = Line.name, lastName = Date.distantPast, lastJoke = Date.distantPast, lastTalk = Date(), lastLine: [String: String] = [:], used: [String: Set<String>] = [:], toldFacts = Set<String>()
     private let queue = DispatchQueue(label: "sound")
-    private var off = false
+    private var off = false, serious = false
+    /// Diagnose: `--log-voice` schreibt mit, was der Sprecher sagt, und bleibt dabei stumm.
+    private static let log = CommandLine.arguments.contains("--log-voice")
+    private let born = Date()
 
     func toggleMute() { queue.async { self.off.toggle(); self.engine.mainMixerNode.outputVolume = self.off ? 0 : 0.9 } }
 
@@ -32,7 +35,7 @@ final class Sound {
         }
         engine.attach(voice); engine.connect(voice, to: engine.mainMixerNode, format: mono); voice.volume = 1
         for _ in 0..<10 { let p = AVAudioPlayerNode(); engine.attach(p); engine.connect(p, to: engine.mainMixerNode, format: mono); pool.append(p) }
-        engine.mainMixerNode.outputVolume = 0.9
+        engine.mainMixerNode.outputVolume = Self.log ? 0 : 0.9
         guard (try? engine.start()) != nil else { return }
         for (n, key) in [(crowd, "crowd"), (chant, "chant"), (music, "menu")] {
             if let b = files[key] { n.scheduleBuffer(b, at: nil, options: .loops); n.play() }
@@ -77,8 +80,12 @@ final class Sound {
     }
 
     private func pick(_ prefix: String) -> String? {
+        // Erst wiederholen, wenn alle Sätze dieser Art dran waren; auch über Partien hinweg.
         let all = files.keys.filter { $0.hasPrefix(prefix + "_") }
-        let k = all.filter { $0 != lastLine[prefix] }.randomElement() ?? all.first
+        var fresh = all.filter { !(used[prefix]?.contains($0) ?? false) }
+        if fresh.isEmpty { fresh = all.count > 1 ? all.filter { $0 != lastLine[prefix] } : all; used[prefix] = [] }
+        let k = fresh.randomElement()
+        if let k { used[prefix, default: []].insert(k) }
         lastLine[prefix] = k
         return k
     }
@@ -89,14 +96,54 @@ final class Sound {
         lastJoke = Date(); say([pick(prefix)], p)
     }
 
-    private func say(_ keys: [String?], _ p: Line) {
+    /// Spielername plus Frotzelei.
+    private func roast(_ name: String) {
+        guard Date().timeIntervalSince(lastJoke) > 9 else { return }
+        lastJoke = Date(); say(["name_" + Self.slug(name), pick("roast")], .info, pause: 0.25)
+    }
+
+    /// „Wussten Sie, dass …“ zum Spieler am Ball; jede Anekdote nur einmal, bis fast alle erzählt sind.
+    private func fact(_ name: String) -> Bool {
+        let mine = files.keys.filter { $0.hasPrefix("fact_" + Self.slug(name) + "_") && !toldFacts.contains($0) }
+        guard let k = mine.randomElement(), Date().timeIntervalSince(lastJoke) > 9 else { return false }
+        toldFacts.insert(k); if toldFacts.count > 40 { toldFacts = [k] }
+        lastJoke = Date(); say([k], .info)
+        return true
+    }
+
+    /// Sachliche Kommentare, die zum aktuellen Spielverlauf passen.
+    private static func situation(_ m: Match, _ p: Player) -> [String] {
+        let diff = abs(m.score[0] - m.score[1]), a = m.stats[0].possession, b = m.stats[1].possession
+        var out: [String] = []
+        if m.minute < 15 { out.append("early") }
+        if m.minute > 20, max(a, b) / max(1, a + b) > 0.58 { out.append("possession") }
+        if m.minute > 30, m.score == [0, 0], m.stats[0].shots + m.stats[1].shots >= 7 { out.append("noluck") }
+        if p.stamina < 0.35 { out.append("tired") }
+        if m.minute > 75 { out.append(diff <= 1 ? "lateclose" : "latelead") }
+        return out
+    }
+
+    /// Kommentar zum Ergebnis nach dem Abpfiff.
+    private static func verdict(_ a: Int, _ b: Int) -> String {
+        switch abs(a - b) {
+        case 0: return a == 0 ? "after_goalless" : "after_draw"
+        case 1: return "after_close"
+        case 2: return "after_clear"
+        default: return "after_blowout"
+        }
+    }
+
+    private func say(_ keys: [String?], _ p: Line, pause: Double = 0) {
         let clips = keys.compactMap { $0 }.compactMap { files[$0] }.filter { $0.format == mono }
         guard engine.isRunning, !clips.isEmpty else { return }
         if Date() < speakingUntil, p.rawValue <= speaking.rawValue { return }
+        if Self.log { print(String(format: "%6.1f s  ", Date().timeIntervalSince(born)) + keys.compactMap { $0 }.joined(separator: " + ")); fflush(stdout) }
         voice.stop()
-        for c in clips { voice.scheduleBuffer(c) }
+        let gap = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 44100)!      // Stille zwischen zwei Sätzen
+        gap.frameLength = AVAudioFrameCount(pause * 44100)
+        for (i, c) in clips.enumerated() { if i > 0, pause > 0 { voice.scheduleBuffer(gap) }; voice.scheduleBuffer(c) }
         voice.play(); speaking = p; if p != .name { lastTalk = Date() }
-        speakingUntil = Date().addingTimeInterval(clips.reduce(0) { $0 + Double($1.frameLength) / 44100 } + 0.2)
+        speakingUntil = Date().addingTimeInterval(clips.reduce(0) { $0 + Double($1.frameLength) / 44100 } + pause * Double(clips.count - 1) + 0.2)
     }
 
     // MARK: Ereignisse
@@ -112,13 +159,28 @@ final class Sound {
         }
     }
 
-    func intro(home: TeamInfo, away: TeamInfo) { queue.async { [self] in say(["home_" + Self.slug(home.name), "away_" + Self.slug(away.name)], .chance) } }
+    func intro(home: TeamInfo, away: TeamInfo) {
+        queue.async { [self] in
+            speakingUntil = .distantPast        // Nachbericht der letzten Partie abbrechen
+            say(["home_" + Self.slug(home.name), "away_" + Self.slug(away.name), pick("pregame")], .chance, pause: 0.12)
+        }
+    }
     func hush() { queue.async { [self] in voice.stop(); speakingUntil = .distantPast } }
 
     func handle(_ e: MatchEvent, _ m: Match) {
         var scorer = "", own = false
         if case .goal = e, let s = m.scorers.last { own = s.name.hasSuffix(" (ET)"); scorer = s.name.replacingOccurrences(of: " (ET)", with: "") }
-        var onBall: String?
+        var onBall: String?, who = ""
+        switch e { case .control(let i), .badPass(let i): who = m.players[i].name; default: break }
+        var context: [String] = []
+        if case .control(let i) = e { context = Self.situation(m, m.players[i]) }
+        var goalNote: String?
+        if case .goal(let t) = e {
+            let d = m.score[t] - m.score[1 - t]
+            goalNote = d == 0 ? "equalizer" : d == 1 ? "leadgoal" : nil
+        }
+        let verdict = Self.verdict(m.score[0], m.score[1]), secondHalf: Bool
+        if case .cut = e, case .restart(let r) = m.phase, r.kind == .kickoff, m.half == 2, m.clock <= 2700 { secondHalf = true } else { secondHalf = false }
         if case .control(let i) = e, m.players[i].pos.x * m.dir(m.players[i].team) > -5 { onBall = m.players[i].name }
         let lead = abs(m.score[0] - m.score[1])
         queue.async { [self] in
@@ -129,7 +191,7 @@ final class Sound {
             case .save: play("applause", 0.55); say([pick("save")], .chance)
             case .nearMiss: play("groan", 0.8); say([pick("miss")], .chance)
             case .tackle: play("pass", 0.5); if .random(in: 0...1) < 0.25 { say([pick("tackle")], .info) }
-            case .goal: play("roar", 1); say(own ? [pick("owngoal")] : [pick("goal"), "scorer_" + Self.slug(scorer)], .big)
+            case .goal: play("roar", 1); say(own ? [pick("owngoal")] : [pick("goal"), "scorer_" + Self.slug(scorer), goalNote.flatMap { pick($0) }], .big, pause: 0.15)
             case .whistle(let n):
                 play(n > 1 ? "whistle_long" : "whistle", 0.5)
                 for i in 1..<max(n, 1) where n > 1 { queue.asyncAfter(deadline: .now() + Double(i) * 0.9) { self.play("whistle_long", 0.5) } }
@@ -139,16 +201,23 @@ final class Sound {
                 case "FREISTOSS": say([pick("freekick")], .chance)
                 case "ELFMETER": say([pick("penalty")], .big)
                 case "HALBZEIT": say([pick("halftime")], .big)
-                case "ABPFIFF": say([pick("fulltime")], .big)
+                case "ABPFIFF": say([pick("fulltime"), pick(verdict), pick("outro")], .big, pause: 0.5)
                 default: break
                 }
             case .control:
-                if Date().timeIntervalSince(lastTalk) > 22 { joke(lead >= 3 && .random() ? "blowout" : "bored", 0.5, .info); lastTalk = Date() }
+                if Date().timeIntervalSince(lastTalk) > 12 {
+                    // Ruhige Phase: abwechselnd Sinnvolles und Witziges
+                    let q = Double.random(in: 0...1)
+                    serious.toggle()
+                    if serious { joke(context.randomElement().flatMap { Double.random(in: 0...1) < 0.65 ? $0 : nil } ?? (.random() ? "insight" : "trivia"), 1, .info); return }
+                    if q < 0.7, fact(who) { return }
+                    if lead >= 3, q < 0.3 { joke("blowout", 1, .info) } else if q < 0.55 { joke("wisdom", 1, .info) } else if q < 0.88 { roast(who) } else { joke("bored", 1, .info) }
+                }
                 else if let n = onBall, Date().timeIntervalSince(lastName) > 2.8, Date() > speakingUntil, .random(in: 0...1) < 0.6 { lastName = Date(); say(["name_" + Self.slug(n)], .name) }
             case .sitter: joke("sitter", 1, .chance)
             case .wild: play("groan", 0.5); joke("wild", 0.9, .chance)
-            case .badPass: joke("badpass", 0.3, .info)
-            case .cut: break
+            case .badPass: if .random(in: 0...1) < 0.3 { .random(in: 0...1) < 0.35 ? roast(who) : joke("badpass", 1, .info) }
+            case .cut: if secondHalf { say([pick("secondhalf")], .chance) }
             }
         }
     }
