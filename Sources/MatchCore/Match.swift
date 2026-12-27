@@ -90,7 +90,7 @@ public final class Match {
         time += dt; tick += 1
         if tick % 6 == 0 { predict(); positionPlayers() }
         for i in players.indices {
-            players[i].kickTime += dt
+            players[i].kickTime += dt; players[i].headTime += dt
             players[i].touchBlock -= dt
             players[i].poseTime += dt
             let limit: Double
@@ -332,7 +332,7 @@ public final class Match {
         if case .restart = phase { phase = .play; ball.pos.y = max(ball.pos.y, Field.ballR) }
         ball.owner = nil; ball.vel = v; ball.curve = curve
         lastTouch = players[i].team; lastKicker = i
-        players[i].touchBlock = 0.45; players[i].kickTime = 0
+        players[i].touchBlock = 0.45; players[i].kickTime = 0; players[i].kickPower = clamp(len(v) / 30, 0.1, 1)
         if len(v.flat) > 0.1 { players[i].facing = norm(v.flat) }
         threatSince = [nil, nil]
         events.append(.kick(clamp(len(v) / 32, 0.15, 1)))
@@ -671,7 +671,7 @@ public final class Match {
     func header(_ i: Int) {
         let p = players[i], t = p.team, g = goal(attackedBy: t), from = ball.pos.flat
         let h = ball.pos.y
-        players[i].touchBlock = 0.5
+        players[i].touchBlock = 0.5; players[i].headTime = 0
         if len(g - from) < 15 {
             let aim = V2(g.x, rng.range(-3.2, 3.2) + rng.gauss() * 1.3) - from
             let s = rng.range(12, 18), T = len(aim) / s

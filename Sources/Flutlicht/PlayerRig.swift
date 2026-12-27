@@ -6,10 +6,15 @@ final class PlayerRig {
     let root = SCNNode()
     private let body = SCNNode(), torso = SCNNode(), head = SCNNode()
     private var hips: [SCNNode] = [], knees: [SCNNode] = [], shoulders: [SCNNode] = [], elbows: [SCNNode] = []
-    private var phase = Float.random(in: 0...6), smooth: Float = 0
-    private var angles = [Float](repeating: 0, count: 11)
+    private var ankles: [SCNNode] = []
+    private let shadow = SCNNode()
+    private var cycle = Float.random(in: 0...1), breath = Float.random(in: 0...6)
+    private var now = Skeleton(), started = false
+    private var lastVel = F3(0, 0, 0), lean = F3(0, 0, 0), gaze = SIMD2<Float>(0, 0), jump: Float = 0
+    private let style: Int
 
     init(_ p: Player, team: TeamInfo, seed: Int) {
+        style = (seed &+ p.slot) % 3
         let official = p.slot >= 20, look = Look(seed: seed &* 31 &+ p.slot &* 7)
         let base = official ? V3(0.95, 0.85, 0.1) : p.isKeeper ? team.keeper : team.shirt
         let trim = official ? V3(0.05, 0.05, 0.05) : p.isKeeper ? team.keeper * 0.35 : team.accent
@@ -28,10 +33,10 @@ final class PlayerRig {
             let n = SCNNode(geometry: g); n.simdPosition = at; parent.addChildNode(n); return n
         }
         root.addChildNode(body); body.simdPosition = F3(0, 0.95, 0)
-        part([(-0.12, 0.15, 0.118, -0.004), (-0.05, 0.178, 0.135, -0.014), (0.02, 0.17, 0.122, -0.006), (0.06, 0.162, 0.112, 0), (0.1, 0.155, 0.105, 0)], shorts, body)
+        part([(-0.12, 0.15, 0.118, -0.004), (-0.05, 0.178, 0.135, -0.014), (0.02, 0.155, 0.108, -0.008), (0.06, 0.13, 0.086, 0), (0.1, 0.11, 0.07, 0)], shorts, body)
         body.addChildNode(torso)
         // Trikot hängt locker über den Hosenbund
-        part([(-0.03, 0.186, 0.134, 0), (0.03, 0.18, 0.126, 0), (0.14, 0.163, 0.113, 0.002), (0.24, 0.178, 0.12, 0.008), (0.34, 0.2, 0.13, 0.012), (0.42, 0.214, 0.128, 0.004), (0.475, 0.2, 0.112, -0.006), (0.515, 0.15, 0.09, -0.01), (0.55, 0.078, 0.07, -0.008)], shirtFront, torso, segments: 28)
+        part([(-0.075, 0.196, 0.152, -0.008), (0.0, 0.187, 0.142, -0.005), (0.06, 0.176, 0.126, 0), (0.14, 0.163, 0.113, 0.002), (0.24, 0.178, 0.12, 0.008), (0.34, 0.2, 0.13, 0.012), (0.42, 0.214, 0.128, 0.004), (0.475, 0.2, 0.112, -0.006), (0.515, 0.15, 0.09, -0.01), (0.55, 0.078, 0.07, -0.008)], shirtFront, torso, segments: 28)
         part([(0.538, 0.076, 0.07, -0.006), (0.55, 0.074, 0.069, -0.005), (0.562, 0.066, 0.064, -0.004)], trimM, torso)
         torso.addChildNode(head); head.simdPosition = F3(0, 0.54, 0)
         part([(-0.01, 0.062, 0.06, -0.008), (0.04, 0.055, 0.056, -0.006), (0.1, 0.053, 0.055, 0)], skin, head)
@@ -58,35 +63,46 @@ final class PlayerRig {
         for s in [Float(1), -1] {
             let hip = SCNNode(); hip.simdPosition = F3(0.092 * s, -0.04, 0); body.addChildNode(hip); hips.append(hip)
             part([(0.02, 0.085, 0.1, 0), (-0.12, 0.09, 0.1, 0.006), (-0.24, 0.08, 0.09, 0.01), (-0.34, 0.066, 0.074, 0.006), (-0.43, 0.053, 0.06, 0.002)], skin, hip)
-            part([(0.04, 0.095, 0.115, 0), (-0.1, 0.108, 0.124, 0), (-0.22, 0.114, 0.128, 0.002), (-0.29, 0.117, 0.13, 0.004)], shorts, hip)
+            part([(0.03, 0.06, 0.07, 0), (-0.02, 0.088, 0.1, 0), (-0.1, 0.106, 0.121, 0), (-0.22, 0.114, 0.128, 0.002), (-0.29, 0.117, 0.13, 0.004)], shorts, hip)
             part([(-0.283, 0.119, 0.132, 0.004), (-0.305, 0.119, 0.132, 0.004)], trimM, hip)
             part([(0.0, 0.012, 0.03, 0), (-0.28, 0.012, 0.032, 0)], trimM, hip, at: F3(0.107 * s, 0, 0.002), segments: 8)
             let knee = SCNNode(); knee.simdPosition = F3(0, -0.43, 0); hip.addChildNode(knee); knees.append(knee)
             part([(0.03, 0.05, 0.056, 0), (0, 0.052, 0.06, 0.006), (-0.05, 0.05, 0.056, 0.002), (-0.09, 0.05, 0.058, -0.004)], skin, knee)
             part([(-0.075, 0.056, 0.063, -0.005), (-0.15, 0.059, 0.071, -0.016), (-0.22, 0.054, 0.063, -0.014), (-0.32, 0.041, 0.047, -0.005), (-0.42, 0.036, 0.042, 0)], socks, knee)
             for y in [Float(-0.078), -0.108] { part([(y, 0.0595, 0.067, -0.007), (y - 0.016, 0.0605, 0.069, -0.009)], trimM, knee) }
-            let foot = part([(-0.09, 0.034, 0.03, 0), (-0.05, 0.041, 0.04, 0), (0, 0.044, 0.043, 0), (0.06, 0.049, 0.036, 0.002), (0.12, 0.046, 0.029, 0.006), (0.17, 0.028, 0.018, 0.01)], boots, knee, at: F3(0, -0.43, 0.02))
+            let ankle = SCNNode(); ankle.simdPosition = F3(0, -0.43, 0); knee.addChildNode(ankle); ankles.append(ankle)
+            let foot = part([(-0.09, 0.034, 0.03, 0), (-0.05, 0.041, 0.04, 0), (0, 0.044, 0.043, 0), (0.06, 0.049, 0.036, 0.002), (0.12, 0.046, 0.029, 0.006), (0.17, 0.028, 0.018, 0.01)], boots, ankle, at: F3(0, 0, 0.02))
             foot.eulerAngles.x = .pi / 2
-            let so = part([(-0.09, 0.036, 0.007, 0), (0.06, 0.05, 0.007, 0), (0.13, 0.046, 0.007, 0), (0.172, 0.026, 0.006, 0)], sole, knee, at: F3(0, -0.468, 0.02), segments: 12)
+            let so = part([(-0.09, 0.036, 0.007, 0), (0.06, 0.05, 0.007, 0), (0.13, 0.046, 0.007, 0), (0.172, 0.026, 0.006, 0)], sole, ankle, at: F3(0, -0.038, 0.02), segments: 12)
             so.eulerAngles.x = .pi / 2
             let sh = SCNNode(); sh.simdPosition = F3(0.205 * s, 0.46, 0); torso.addChildNode(sh); shoulders.append(sh)
-            let sleeve = p.isKeeper ? shirt : skin
+            let sleeve = p.isKeeper || look.longSleeve ? shirt : skin
             part([(0.04, 0.04, 0.046, 0), (0.015, 0.064, 0.066, 0), (-0.06, 0.066, 0.068, 0), (-0.14, 0.066, 0.069, 0), (-0.2, 0.07, 0.072, 0)], shirt, sh)
             part([(-0.192, 0.0715, 0.0735, 0), (-0.212, 0.0715, 0.0735, 0)], trimM, sh)
             if p.slot == 6, s > 0 { part([(-0.1, 0.0695, 0.0715, 0), (-0.15, 0.071, 0.073, 0)], material(NSColor(srgbRed: 1, green: 0.85, blue: 0.1, alpha: 1)), sh) }   // Kapitänsbinde
             part([(-0.1, 0.044, 0.046, 0), (-0.2, 0.044, 0.047, 0.002), (-0.29, 0.035, 0.037, 0)], sleeve, sh)
             let el = SCNNode(); el.simdPosition = F3(0, -0.28, 0); sh.addChildNode(el); elbows.append(el)
             part([(0.02, 0.035, 0.037, 0), (-0.06, 0.039, 0.041, 0), (-0.15, 0.033, 0.034, 0), (-0.23, 0.024, 0.026, 0)], sleeve, el)
+            if look.longSleeve || p.isKeeper { part([(-0.205, 0.029, 0.031, 0), (-0.235, 0.028, 0.03, 0)], trimM, el) }
             let k: Float = p.isKeeper ? 1.45 : 1, hand = p.isKeeper ? glove : skin
             part([(-0.22, 0.022 * k, 0.026 * k, 0), (-0.26, 0.017 * k, 0.04 * k, 0), (-0.3, 0.016 * k, 0.041 * k, 0.002), (-0.345, 0.01 * k, 0.03 * k, 0.004)], hand, el, segments: 12)
             part([(-0.24, 0.011 * k, 0.012 * k, 0.034 * k), (-0.295, 0.009 * k, 0.01 * k, 0.052 * k)], hand, el, segments: 8)   // Daumen
+        }
+        // weiche Schatten mehrerer Flutlichtmasten, liegen flach unter der Figur
+        let sg = SCNPlane(width: 1, height: 1), sm = SCNMaterial(); sm.lightingModel = .constant
+        sm.diffuse.contents = Self.shadowImage; sm.writesToDepthBuffer = false; sg.materials = [sm]
+        for (a, l, o) in [(Float(0.5), Float(2.3), CGFloat(0.5)), (2.3, 2.6, 0.42), (3.9, 2.4, 0.42), (0, 0.75, 0.9)] {
+            let n = SCNNode(geometry: sg); n.castsShadow = false; n.opacity = o; n.renderingOrder = 1
+            n.simdOrientation = simd_quatf(angle: a, axis: F3(0, 1, 0)) * simd_quatf(angle: -.pi / 2, axis: F3(1, 0, 0))
+            n.simdScale = F3(l < 1 ? 0.75 : 0.62, l, 1); n.simdPosition = l < 1 ? F3(0, 0.012, 0) : F3(-sin(a) * l * 0.44, 0.01, -cos(a) * l * 0.44)
+            shadow.addChildNode(n)
         }
         root.simdScale = F3(1, 1, 1) * (1.05 + Float(look.size) * 0.012)
     }
 
     /// Aussehen einer Figur, aus einem Startwert abgeleitet und damit je Spieler immer gleich.
     private struct Look {
-        let skin: V3, hair: V3, boots: V3, style: Int, beard: Double, size: Int
+        let skin: V3, hair: V3, boots: V3, style: Int, beard: Double, size: Int, longSleeve: Bool
         init(seed: Int) {
             var s = UInt64(truncatingIfNeeded: seed) &* 0x9E3779B97F4A7C15
             func next(_ n: Int) -> Int { s = (s ^ (s >> 29)) &* 0xBF58476D1CE4E5B9; s ^= s >> 32; return Int(s % UInt64(n)) }
@@ -96,7 +112,7 @@ final class PlayerRig {
             style = [0, 0, 1, 1, tone > 2 ? 2 : 0, 3, 4, 5][next(8)]
             beard = [0, 0, 0.25, 0.55, 0.85][next(5)]
             boots = [V3(0.95, 0.15, 0.3), V3(0.95, 0.95, 0.95), V3(0.06, 0.06, 0.07), V3(0.65, 0.95, 0.1), V3(0.1, 0.6, 0.95), V3(1, 0.5, 0.05)][next(6)]
-            size = next(8)
+            size = next(8); longSleeve = next(3) == 0
         }
     }
 
@@ -166,7 +182,7 @@ final class PlayerRig {
                 for _ in 0..<4 { a.draw(at: CGPoint(x: u * n - b.width / 2, y: v * n - b.height / 2)) }
                 NSGraphicsContext.restoreGraphicsState()
             }
-            text("\(p.number)", 0.25, 0.47, 330, maxWidth: 330); text(p.name.uppercased(), 0.25, 0.71, 92, maxWidth: 300)
+            text("\(p.number)", 0.25, 0.43, 400, maxWidth: 360); text(p.name.uppercased(), 0.25, 0.7, 92, maxWidth: 320)
             text(t.sponsor, 0.75, 0.52, 70, maxWidth: 270); text("\(p.number)", 0.69, 0.68, 80, maxWidth: 100)
             // Wappen
             let q = CGRect(x: 0.795 * n, y: 0.645 * n, width: 52, height: 62)
@@ -175,62 +191,220 @@ final class PlayerRig {
         }
     }
 
-    /// - carry: 0 frei, 1 Ball in den Händen vor der Brust, 2 Einwurf über Kopf
-    func update(_ p: Player, lead: Double, dt: Float, carry: Int, cheer: Bool) {
-        let q = p.pos + p.vel * lead
-        let speed = Float(len(p.vel)), run = min(1, speed / 7.5)
-        phase += dt * (speed < 0.4 ? 1.2 : 4.4 + speed * 1.28)
-        let s = sin(phase), c = cos(phase), idle = speed < 0.4
-        root.simdPosition = F3(Float(q.x), 0, Float(q.y))
-        let yaw = atan2(Float(p.facing.x), Float(p.facing.y))
-        root.simdOrientation = simd_quatf(angle: yaw, axis: F3(0, 1, 0))
+    private static let shadowImage: CGImage = paint(64, 64) { c in
+        let g = CGGradient(colorsSpace: nil, colors: [CGColor(gray: 0, alpha: 0.6), CGColor(gray: 0, alpha: 0.32), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 0.45, 1])!
+        c.drawRadialGradient(g, startCenter: .init(x: 32, y: 32), startRadius: 0, endCenter: .init(x: 32, y: 32), endRadius: 32, options: [])
+    }
 
-        // Zielwinkel: Hüften, Knie, Schultern, Ellbogen, Torso, Körper x, Körper z
-        var a = [Float](repeating: 0, count: 11)
-        var y: Float = 0.95
-        let A = idle ? 0 : 0.28 + 0.62 * run
-        a[0] = -s * A - 0.1 * run; a[1] = s * A - 0.1 * run
-        a[2] = 0.12 + (idle ? 0 : (0.25 + 1.35 * run) * max(0, c)); a[3] = 0.12 + (idle ? 0 : (0.25 + 1.35 * run) * max(0, -c))
-        a[4] = s * A * 0.85; a[5] = -s * A * 0.85
-        a[6] = -0.25 - 1.15 * run; a[7] = a[6]
-        a[8] = 0.05 + 0.2 * run
-        y += idle ? sin(phase) * 0.004 - 0.005 : abs(c) * 0.045 * run - 0.03 * run
-        var spread: Float = 0.12, rate: Float = 26
-        if p.isKeeper && idle { a[0] = -0.45; a[1] = -0.45; a[2] = 0.8; a[3] = 0.8; a[8] = 0.35; a[6] = -0.9; a[7] = -0.9; y = 0.88; spread = 0.45 }
-        if p.kickTime < 0.32, p.pose == .none {
-            let k = Float(p.kickTime / 0.32)
-            a[1] = 0.7 - 1.9 * sin(min(1, k * 1.6) * .pi / 2); a[3] = max(0, 1.1 * (1 - k * 2.4)); a[4] = -0.7; a[5] = 0.6; a[8] = -0.05; spread = 0.5; rate = 45
+    enum Mood { case normal, scorer(Double), joy, sad }
+
+    /// Zusatzinfos aus der Szene, die nicht im Spieler selbst stehen.
+    struct Context {
+        var carry = 0                 // 1 Ball in den Händen, 2 Einwurf über Kopf
+        var ball = F3(0, 0, 0)
+        var hasBall = false, windup: Float = 0
+        var mood = Mood.normal
+    }
+
+    /// Alle Gelenkwerte einer Pose. Index 0 = links (+x), 1 = rechts.
+    private struct Skeleton {
+        var pelvis = F3(0, 0.95, 0), tilt = F3(0, 0, 0)               // Position; Neigung vor/zurück, Drehung, seitlich
+        var hip = [SIMD2<Float>](repeating: .zero, count: 2)            // Beugung, Spreizung
+        var knee: [Float] = [0.1, 0.1], ankle: [Float] = [0, 0]
+        var shoulder = [F3](repeating: F3(0, 0, 0), count: 2), elbow: [Float] = [-0.3, -0.3]
+        var torso = F3(0.05, 0, 0)
+
+        mutating func approach(_ t: Skeleton, _ m: Float, arms: Float) {
+            pelvis += (t.pelvis - pelvis) * m; tilt += (t.tilt - tilt) * m; torso += (t.torso - torso) * arms
+            for i in 0..<2 {
+                hip[i] += (t.hip[i] - hip[i]) * m; knee[i] += (t.knee[i] - knee[i]) * m; ankle[i] += (t.ankle[i] - ankle[i]) * m
+                shoulder[i] += (t.shoulder[i] - shoulder[i]) * arms; elbow[i] += (t.elbow[i] - elbow[i]) * arms
+            }
         }
-        if carry == 1 { a[4] = -0.75; a[5] = -0.75; a[6] = -1.1; a[7] = -1.1; spread = -0.1 }
-        if carry == 2 { a[4] = -2.7; a[5] = -2.7; a[6] = -0.7; a[7] = -0.7; a[8] = -0.12; spread = 0 }
+
+        /// Inverse Kinematik: Bein `i` so beugen, dass der Knöchel bei `foot` steht (Figurraum). `pitch` = Fußneigung, positiv = Spitze nach unten.
+        mutating func plant(_ i: Int, _ foot: F3, pitch: Float) {
+            let q = simd_quatf(angle: tilt.y, axis: F3(0, 1, 0)) * simd_quatf(angle: tilt.z, axis: F3(0, 0, 1)) * simd_quatf(angle: tilt.x, axis: F3(1, 0, 0))
+            let d = q.inverse.act(foot - pelvis) - F3(i == 0 ? 0.092 : -0.092, -0.04, 0)
+            let l: Float = 0.43, D = min(max(simd_length(d), 0.3), 0.852)
+            let bend = Float.pi - acos(max(-1, min(1, (2 * l * l - D * D) / (2 * l * l))))
+            let line = atan2(-d.z, (d.x * d.x + d.y * d.y).squareRoot() * (d.y > 0 ? -1 : 1))
+            hip[i] = SIMD2(line - bend / 2, d.y < -0.05 ? atan2(d.x, -d.y) : 0)
+            knee[i] = bend; ankle[i] = max(-0.7, min(1.0, pitch - (hip[i].x + bend + tilt.x)))
+        }
+    }
+
+    func update(_ p: Player, lead: Double, dt: Float, _ x: Context) {
+        let q = p.pos + p.vel * lead
+        let pos = F3(Float(q.x), 0, Float(q.y)), vel = F3(Float(p.vel.x), 0, Float(p.vel.y))
+        root.simdPosition = pos; shadow.simdPosition = pos
+        let yaw = atan2(Float(p.facing.x), Float(p.facing.y)), turn = simd_quatf(angle: yaw, axis: F3(0, 1, 0))
+        root.simdOrientation = turn
+        guard dt > 0 || !started else { return }
+        let toLocal = turn.inverse, v = toLocal.act(vel), speed = simd_length(v), dir = speed > 0.05 ? v / speed : F3(0, 0, 1)
+        let run = min(1, speed / 8.5), h = max(dt, 0.001)
+
+        // In Beschleunigung und Kurve legen
+        let acc = toLocal.act((vel - lastVel) / h); lastVel = vel
+        let wantLean = F3(max(-0.3, min(0.34, acc.z * 0.02)), 0, max(-0.3, min(0.3, -acc.x * 0.02)))
+        lean += (wantLean - lean) * min(1, dt * 9)
+        breath += dt
+        // Blick zum Ball
+        let b = toLocal.act(x.ball - pos - F3(0, 1.65, 0)), flat = (b.x * b.x + b.z * b.z).squareRoot()
+        let wantGaze = flat > 0.4 ? SIMD2(max(-1.15, min(1.15, atan2(b.x, b.z))), max(-0.5, min(0.7, atan2(-b.y, flat)))) : SIMD2(0, 0.5)
+        gaze += (wantGaze - gaze) * min(1, dt * 7)
+
+        var t = Skeleton(), rate: Float = 60, arms: Float = 16
+        t.tilt = F3(lean.x + 0.03 + 0.1 * run * max(0, dir.z), 0, lean.z)
+        t.torso = F3(0.04 + 0.12 * run, 0, 0)
+        let ground: Float = 0.055
+        if speed > 0.35 {
+            // Schrittzyklus: Standfuß wandert exakt mit Laufgeschwindigkeit nach hinten und rutscht deshalb nicht.
+            let period = 1.12 / (1 + 0.155 * speed) * (x.hasBall ? 0.88 : 1), stance = max(0.27, 0.62 - 0.046 * speed)
+            cycle = (cycle + dt / period).truncatingRemainder(dividingBy: 1)
+            let stride = min(1.15, speed * period * stance)
+            t.pelvis.y = 0.935 - 0.035 * run + abs(sin(cycle * 2 * .pi)) * 0.05 * run
+            t.pelvis += F3(lean.z * -0.35, 0, lean.x * 0.35)
+            var reach: [Float] = [0, 0]
+            for i in 0..<2 {
+                let u = (cycle + (i == 0 ? 0 : 0.5)).truncatingRemainder(dividingBy: 1)
+                var along: Float, up: Float, pitch: Float
+                if u < stance {
+                    let k = u / stance
+                    along = stride * (0.46 - k); up = 0.11 * max(0, k - 0.6) / 0.4 * (0.4 + run); pitch = k < 0.15 ? -0.2 * (1 - k / 0.15) : max(0, k - 0.6) * 1.7
+                } else {
+                    // Schwungbein: Ferse zieht erst hoch zum Gesäß, dann schnellt das Knie nach vorn.
+                    let k = (u - stance) / (1 - stance), e = k * k * (3 - 2 * k)
+                    along = stride * (-0.54 + e); up = (0.07 + 0.56 * run * run) * pow(sin(.pi * pow(k, 0.72)), 1.3) + 0.11 * (0.4 + run) * max(0, 1 - k * 3)
+                    pitch = 0.75 * (1 - k) * (0.5 + run) - 0.22 * k
+                }
+                reach[i] = along
+                let side: Float = i == 0 ? 1 : -1, width: Float = 0.1 - 0.055 * run * abs(dir.z) + 0.05 * abs(dir.x)
+                t.plant(i, F3(side * width, ground + up, 0) + dir * along, pitch: pitch * max(0.2, dir.z))
+            }
+            let swing = (reach[0] - reach[1]) / max(0.3, stride) * (0.3 + 0.62 * run) * (0.35 + 0.65 * abs(dir.z))
+            t.shoulder = [F3(swing + 0.08, 0, 0.14 + 0.1 * abs(dir.x)), F3(-swing + 0.08, 0, -0.14 - 0.1 * abs(dir.x))]
+            t.elbow = [-0.45 - 1.15 * run + min(0, swing) * 0.4, -0.45 - 1.15 * run - max(0, swing) * 0.4]
+            t.torso.y = -swing * 0.22; t.tilt.y = swing * 0.1
+            arms = 26
+        } else {
+            // Stand: nah am Ball breit und tief, sonst locker mit Gewichtsverlagerung
+            let near = max(0, min(1, (24 - flat) / 12)) * (x.hasBall ? 0.4 : 1), sway = sin(breath * 0.9), low = p.isKeeper ? 1 : near * 0.75
+            t.pelvis = F3(sway * 0.025 * (1 - low), 0.945 - 0.1 * low + sin(breath * (1.8 + 4 * low)) * 0.008, -0.04 * low)
+            t.torso = F3(0.04 + 0.26 * low + sin(breath * 1.8) * 0.012, 0, 0)
+            for i in 0..<2 {
+                let side: Float = i == 0 ? 1 : -1
+                t.plant(i, F3(side * (0.1 + 0.13 * low), ground, i == 0 ? 0.03 : -0.03 - 0.06 * low), pitch: 0)
+                t.shoulder[i] = F3(-0.05 - 0.3 * low, 0, side * (0.1 + 0.34 * low)); t.elbow[i] = -0.22 - 0.65 * low
+            }
+            if x.hasBall { t.plant(1, F3(-0.1, ground + 0.03, 0.2), pitch: 0.1) }
+            rate = 12; arms = 8
+        }
+
+        // Ausholen beim Aufladen, danach Durchschwung
+        if x.windup > 0, p.kickTime > 0.4 {
+            let k = min(1, x.windup * 2.2 + 0.3)
+            t.plant(1, F3(-0.14, 0.2 + 0.25 * k, -0.35 - 0.25 * k), pitch: 0.9)
+            t.shoulder[0] = F3(-0.5, 0, 0.9 * k + 0.2); t.shoulder[1] = F3(0.6, 0, -0.3); t.torso.y = -0.35 * k; rate = 22
+        }
+        if p.kickTime < 0.42, p.pose == .none, x.carry == 0 {
+            let k = Float(p.kickTime / 0.42), w = Float(p.kickPower), s = sin(min(1, k * 2.1) * .pi / 2), back = max(0, (k - 0.55) / 0.45)
+            let top = F3(0.02 + 0.12 * w, 0.18 + 0.72 * w * w, 0.45 + 0.3 * w)
+            let foot = F3(-0.12, 0.1, 0.1) + (top - F3(-0.12, 0.1, 0.1)) * s
+            t.pelvis = F3(0.03, 0.92, 0); t.tilt.x = -0.1 - 0.16 * w
+            t.plant(0, F3(0.1, ground, -0.08 - 0.2 * k), pitch: 0.35 * w * s)
+            t.plant(1, foot + (F3(-0.1, ground, 0.1) - foot) * back, pitch: 0.75 * (1 - back))
+            t.torso = F3(0.12 + 0.2 * w, 0.45 * w * s, 0)
+            t.shoulder = [F3(-0.7 * w - 0.2, 0, 0.35 + 0.8 * w), F3(0.75 * w, 0, -0.35 - 0.4 * w)]; t.elbow = [-0.35, -0.5]; rate = 40; arms = 24
+        }
+        // Kopfball: Absprung, sobald der hohe Ball da ist
+        let high = p.pose == .none && !p.isKeeper && x.carry == 0 && flat < 1.5 && x.ball.y > 1.55 && x.ball.y < 2.9
+        jump += ((high || p.headTime < 0.12 ? 0.34 : 0) - jump) * min(1, dt * (high ? 11 : 7))
+        if jump > 0.03 {
+            let k = jump / 0.34
+            t.pelvis.y += jump
+            t.plant(0, F3(0.12, ground + jump * 0.75, -0.18 * k), pitch: 0.7 * k); t.plant(1, F3(-0.12, ground + jump * 1.1, -0.3 * k), pitch: 0.8 * k)
+            t.shoulder = [F3(-0.9 * k, 0, 0.75), F3(-0.9 * k, 0, -0.75)]; t.elbow = [-1.1, -1.1]
+            t.torso.x = p.headTime < 0.25 ? 0.45 : -0.22 * k; rate = 24
+        }
+        if x.carry == 1 { t.shoulder = [F3(-0.75, 0, -0.12), F3(-0.75, 0, 0.12)]; t.elbow = [-1.1, -1.1] }
+        if x.carry == 2 { t.shoulder = [F3(-2.75, 0, 0.02), F3(-2.75, 0, -0.02)]; t.elbow = [-0.65, -0.65]; t.torso.x = -0.14 }
+
         switch p.pose {
+        case .none: break
+        case .tackle:
+            t.pelvis = F3(0.02, 0.84, 0.08); t.tilt = F3(0.05, 0, 0.12)
+            t.plant(0, F3(0.14, ground, -0.22), pitch: 0.3); t.plant(1, F3(-0.06, 0.09, 0.72), pitch: -0.1)
+            t.shoulder = [F3(-0.4, 0, 0.95), F3(0.45, 0, -0.85)]; t.elbow = [-0.5, -0.5]; rate = 26
         case .slide:
-            let up = p.poseTime > 0.75
-            a = up ? [-0.6, -0.9, 1.2, 1.2, 0.3, 0.3, -0.6, -0.6, 0.4, 0, 0] : [-0.35, -0.1, 0.05, 1.3, 0.7, 0.9, -0.2, -0.2, 0.35, -1.15, 0]
-            y = up ? 0.7 : 0.24; spread = 0.5; rate = 16
-        case .tackle: a[1] = -0.95; a[3] = 0.15; a[2] = 0.5; a[8] = 0.05; spread = 0.6; y -= 0.06
-        case .stunned: a = [-0.5, 0.35, 0.9, 1.0, -0.7, -0.5, -0.5, -0.5, 0.55, 0.2, 0.1]; y = 0.8; spread = 0.7; rate = 14
+            if p.poseTime < 0.7 {
+                t.pelvis = F3(0, 0.2, 0); t.tilt = F3(-0.95, 0, 0.28)
+                t.plant(1, F3(-0.06, 0.12, 0.84), pitch: -0.5); t.plant(0, F3(0.16, 0.09, 0.28), pitch: 0.6)
+                t.torso = F3(0.3, 0.2, 0); t.shoulder = [F3(0.9, 0, 0.75), F3(-0.5, 0, -0.9)]; t.elbow = [-0.25, -0.5]
+            } else {   // über das Knie aufstehen
+                t.pelvis = F3(0, 0.62, 0); t.plant(0, F3(0.12, ground, 0.24), pitch: 0); t.plant(1, F3(-0.1, 0.1, -0.36), pitch: 1.1)
+                t.torso.x = 0.45; t.shoulder = [F3(-0.6, 0, 0.3), F3(-0.3, 0, -0.4)]
+            }
+            rate = 15; arms = 13
+        case .stunned:
+            let k = Float(sin(min(1, p.poseTime / 0.55) * .pi))
+            t.pelvis = F3(0, 0.92 - 0.2 * k, 0); t.tilt = F3(0.35 * k, 0, 0.18 * k)
+            t.plant(0, F3(0.18, ground, 0.34 * k), pitch: 0); t.plant(1, F3(-0.14, 0.1 + 0.08 * k, -0.42 * k), pitch: 0.9)
+            t.torso.x = 0.3 * k; t.shoulder = [F3(-0.9 * k, 0, 0.9), F3(-0.4, 0, -1.1)]; t.elbow = [-0.4, -0.4]; rate = 15
         case .dive:
             let side: Float = p.diveDir.y * p.facing.x * -1 > 0 ? 1 : -1   // lokale +x-Achse zeigt nach (fz, -fx)
-            let k = Float(min(1, p.poseTime / 0.3)), t = Float(p.poseTime)
-            a = [-0.2, 0.1, 0.35, 0.5, -2.8, -2.8, -0.1, -0.1, 0, 0, -1.35 * side * k]
-            let h = Float(p.diveHeight)
-            y = max(0.2, 0.95 + (min(h, 1.7) - 0.95) * k - max(0, t - 0.32) * 4.5); spread = 0.05; rate = 22
-        case .none: break
+            let k = Float(min(1, p.poseTime / 0.28)), late = Float(max(0, p.poseTime - 0.34)), top = Float(min(p.diveHeight, 1.75))
+            t.pelvis = F3(side * 0.25 * k, max(0.19, 0.9 + (top - 0.9) * k - late * 4.6), 0.05); t.tilt = F3(0.05, 0, -1.4 * side * k)
+            let up = side > 0 ? 1 : 0          // oberes Bein angezogen, unteres gestreckt
+            t.hip = [SIMD2(-0.1, 0.05), SIMD2(-0.1, -0.05)]; t.knee = [0.25, 0.25]; t.ankle = [0.7, 0.7]
+            t.hip[up].x = -0.85; t.knee[up] = 1.35
+            t.shoulder = [F3(-2.95, 0, 0.12), F3(-2.95, 0, -0.12)]; t.elbow = [-0.08, -0.08]; t.torso = F3(-0.08, 0, -0.15 * side); rate = 20; arms = 22
         }
-        if cheer { a[4] = -2.7 + s * 0.2; a[5] = -2.7 - s * 0.2; a[6] = -0.25; a[7] = -0.25; spread = 0.45; y += idle ? abs(sin(phase * 3)) * 0.22 : 0 }
 
-        let m = min(1, dt * rate)
-        for i in 0..<11 { angles[i] += (a[i] - angles[i]) * m }
-        smooth = smooth == 0 ? y : smooth + (y - smooth) * m
-        body.simdPosition.y = smooth
-        for i in 0..<2 {
-            let side: Float = i == 0 ? 1 : -1
-            hips[i].simdEulerAngles.x = angles[i]; knees[i].simdEulerAngles.x = angles[2 + i]
-            shoulders[i].simdEulerAngles = F3(angles[4 + i], 0, side * spread); elbows[i].simdEulerAngles.x = angles[6 + i]
+        switch x.mood {
+        case .normal: break
+        case .scorer(let time):
+            if style == 1, time > 1.7, time < 4 {          // auf den Knien rutschen
+                t.pelvis = F3(0, 0.55, 0); t.tilt = F3(-0.32, 0, 0)
+                for i in 0..<2 { t.hip[i] = SIMD2(0.04, i == 0 ? 0.16 : -0.16); t.knee[i] = 1.9; t.ankle[i] = 1.0 }
+                t.torso = F3(-0.06, 0, 0); rate = 13
+                t.shoulder = [F3(-0.35, 0, 1.35), F3(-0.35, 0, -1.35)]; t.elbow = [-0.3, -0.3]
+            } else if style == 2, speed < 2 {              // Luftsprung mit Faust
+                let j = abs(sin(breath * 5.2)); t.pelvis.y += j * 0.3; rate = 24
+                for i in 0..<2 { t.plant(i, F3(i == 0 ? 0.13 : -0.13, ground + j * 0.27, -0.1 * j), pitch: 0.6 * j) }
+                t.shoulder = [F3(-0.4, 0, 0.5), F3(-2.7, 0, -0.15)]; t.elbow = [-1.5, -0.7 - 0.5 * j]
+            } else {                                      // Flieger
+                let w = sin(breath * 2.4) * 0.22
+                t.tilt.z += w; t.shoulder = [F3(-0.1, 0, 1.5 + w), F3(-0.1, 0, -1.5 + w)]; t.elbow = [-0.12, -0.12]
+            }
+        case .joy:
+            if speed < 1.2 {                              // zur Umarmung
+                t.shoulder = [F3(-1.35, 0, 0.35), F3(-1.25, 0, -0.35)]; t.elbow = [-0.75, -0.85]; t.torso.x = 0.2; t.pelvis.y += abs(sin(breath * 4 + Float(style))) * 0.05
+            } else { t.shoulder = [F3(-2.6, 0, 0.35), F3(-2.5, 0, -0.4)]; t.elbow = [-0.35, -0.3] }
+        case .sad:
+            if speed < 1.5 {
+                gaze.y = max(gaze.y, 0.55); t.torso.x = 0.16
+                if style == 0 { t.shoulder = [F3(0.25, 0, 0.62), F3(0.25, 0, -0.62)]; t.elbow = [-1.65, -1.65] }          // Hände in die Hüften
+                if style == 1 { t.shoulder = [F3(-2.55, 0, 0.55), F3(-2.55, 0, -0.55)]; t.elbow = [-2.1, -2.1] }          // Hände an den Kopf
+            }
         }
-        torso.simdEulerAngles = F3(angles[8], idle ? 0 : s * 0.13 * run, 0)
-        head.simdEulerAngles.x = -angles[8] * 0.7
-        body.simdEulerAngles = F3(angles[9], 0, angles[10])
+
+        if started { now.approach(t, min(1, dt * rate), arms: min(1, dt * arms)) } else { now = t; started = true }
+        let X = F3(1, 0, 0), Y = F3(0, 1, 0), Z = F3(0, 0, 1)
+        func rot(_ e: F3) -> simd_quatf { simd_quatf(angle: e.y, axis: Y) * simd_quatf(angle: e.z, axis: Z) * simd_quatf(angle: e.x, axis: X) }
+        body.simdPosition = now.pelvis; body.simdOrientation = rot(now.tilt)
+        for i in 0..<2 {
+            hips[i].simdOrientation = simd_quatf(angle: now.hip[i].y, axis: Z) * simd_quatf(angle: now.hip[i].x, axis: X)
+            knees[i].simdOrientation = simd_quatf(angle: now.knee[i], axis: X); ankles[i].simdOrientation = simd_quatf(angle: now.ankle[i], axis: X)
+            shoulders[i].simdOrientation = rot(now.shoulder[i]); elbows[i].simdOrientation = simd_quatf(angle: now.elbow[i], axis: X)
+        }
+        torso.simdOrientation = rot(now.torso)
+        // Kopf gleicht die Körperneigung aus und schaut zum Ball
+        let level = p.pose == .none || p.pose == .tackle ? now.torso.x + now.tilt.x : 0
+        head.simdOrientation = simd_quatf(angle: gaze.x - now.torso.y, axis: Y) * simd_quatf(angle: gaze.y * 0.8 - level, axis: X)
+        shadow.isHidden = false
     }
+
+    /// Schatten getrennt einhängen: Er dreht sich nicht mit der Figur.
+    func add(to n: SCNNode) { n.addChildNode(root); n.addChildNode(shadow) }
 }

@@ -17,7 +17,13 @@ Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). 
 | `Sources/SimCheck` | Prüfprogramm für Regeln und Balance |
 | `Assets/audio` | erzeugte Sprach- und Tondateien |
 
-Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu --at 20 --seed 3`
+Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu --at 20 --seed 3` (Bewegungen: `--closeup --frames 8 --step 0.08`, weitere Szenen `slide|header|shot`)
 Controller-Diagnose: dasselbe Programm mit `--pads`. Sprecher-Protokoll: `--log-voice`.
 
 Der Kommentator ist eine KI-generierte Stimme (Qwen3-TTS, Stimme `daniel`), Geräusche und Musik stammen aus Stable Audio 3.
+
+## Fertige App von GitHub
+
+Jeder Push auf `main` wird auf GitHub gebaut und getestet. Unter *Actions* den neuesten Lauf öffnen und unten `Flutlicht-macOS` laden (GitHub-Anmeldung nötig).
+Mit einem Tag wie `v0.2` entsteht zusätzlich ein Release zum Herunterladen für alle.
+Die App ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS sie deshalb: danach unter *Systemeinstellungen → Datenschutz & Sicherheit* auf „Dennoch öffnen“ klicken.

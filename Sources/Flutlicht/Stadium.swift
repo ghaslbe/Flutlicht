@@ -7,7 +7,7 @@ final class Stadium {
     private let crowd = SCNMaterial()
 
     init(home: TeamInfo, away: TeamInfo) {
-        pitch(); goals(); stands(home, away); dressing(home, away); boards(); lights()
+        pitch(); goals(); stands(home, away); dressing(home, away); litter(home); boards(); lights()
     }
 
     func excite(_ v: Float) { crowd.setValue(NSNumber(value: v), forKey: "excite") }
@@ -86,6 +86,18 @@ final class Stadium {
             let flag = SCNPlane(width: 0.45, height: 0.32); flag.materials = [material(NSColor(srgbRed: 0.95, green: 0.7, blue: 0.05, alpha: 1))]; flag.materials[0].isDoubleSided = true
             let f = SCNNode(geometry: flag); f.position = SCNVector3(0.23, 0.58, 0); p.addChildNode(f); node.addChildNode(p)
         } }
+    }
+
+    /// Konfetti und Papierschnipsel, wie nach einer Choreografie
+    private func litter(_ home: TeamInfo) {
+        var m = Mesh()
+        for i in 0..<520 {
+            let edge = i % 3 != 0, x = Float.random(in: -56...56), z = edge ? Float.random(in: 22...37) * (Bool.random() ? 1 : -1) : Float.random(in: -34...34)
+            let a = Float.random(in: 0...3.1), u = F3(cos(a), 0.05, sin(a)) * Float.random(in: 0.03...0.07), v = F3(-sin(a), 0.1, cos(a)) * 0.03, p = F3(x, 0.02, z)
+            m.quad(p - u + v, p + u + v, p + u - v, p - u - v, color: [F3(0.9, 0.9, 0.9), F3(home.shirt), F3(home.accent)][i % 3])
+        }
+        let k = material(NSColor.white); k.isDoubleSided = true
+        let n = SCNNode(geometry: m.geometry(k)); n.castsShadow = false; node.addChildNode(n)
     }
 
     private func goals() {
@@ -300,7 +312,7 @@ final class Stadium {
             let l = SCNLight(); l.type = .directional; l.intensity = i; l.color = NSColor(srgbRed: 1, green: 0.98, blue: 0.94, alpha: 1)
             if shadow {
                 l.castsShadow = true; l.shadowMapSize = CGSize(width: 4096, height: 4096); l.shadowSampleCount = 8; l.shadowRadius = 2
-                l.shadowColor = NSColor(white: 0, alpha: 0.62); l.maximumShadowDistance = 160; l.shadowCascadeCount = 2; l.shadowBias = 2
+                l.shadowColor = NSColor(white: 0, alpha: 0.5); l.maximumShadowDistance = 160; l.shadowCascadeCount = 2; l.shadowBias = 2
             }
             let n = SCNNode(); n.light = l; n.simdPosition = -dir * 80; n.simdLook(at: F3(0, 0, 0)); node.addChildNode(n)
         }

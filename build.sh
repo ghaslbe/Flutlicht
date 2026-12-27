@@ -1,13 +1,16 @@
 #!/bin/zsh
 # Baut build/Flutlicht.app. Mit "./build.sh run" wird die App danach gestartet.
+# UNIVERSAL=1 baut für Apple-Chips und Intel zugleich.
 set -e
 cd "$(dirname "$0")"
-swift build -c release --product Flutlicht
+ARCHS=(); [[ -n "$UNIVERSAL" ]] && ARCHS=(--arch arm64 --arch x86_64)
+swift build -c release --product Flutlicht $ARCHS
+BIN=$(swift build -c release $ARCHS --show-bin-path)
 APP=build/Flutlicht.app
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources/audio
 rsync -a --delete --exclude '.*' Assets/audio/ $APP/Contents/Resources/audio/
 rm -f $APP/Contents/MacOS/Flutlicht
-cp .build/release/Flutlicht $APP/Contents/MacOS/Flutlicht
+cp "$BIN/Flutlicht" $APP/Contents/MacOS/Flutlicht
 cat > $APP/Contents/Info.plist <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

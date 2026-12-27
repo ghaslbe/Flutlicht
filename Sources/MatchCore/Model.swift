@@ -80,6 +80,8 @@ public struct Player {
     public var pose = Pose.none
     public var poseTime = 0.0            // Zeit seit Beginn der Pose
     public var kickTime = 10.0           // Zeit seit letztem Schuss/Pass
+    public var kickPower = 0.0           // 0...1, für die Ausholbewegung
+    public var headTime = 10.0           // Zeit seit letztem Kopfball
     public var diveDir = V2(0, 0), diveHeight = 0.0
     let pace, passing, shooting, dribbling, defending, keeping: Double
     var target = V2(0, 0), sprint = false

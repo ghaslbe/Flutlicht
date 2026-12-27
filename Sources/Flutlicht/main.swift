@@ -64,6 +64,16 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     }
 
     func togglePause() { pause(hud.screen == .playing) }
+    func closeup(_ what: String) {
+        lock.lock(); renderer.closeup = true
+        switch what {
+        case "dive": renderer.target = match.players.firstIndex { $0.pose == .dive }
+        case "slide": renderer.target = match.players.firstIndex { $0.pose == .slide }
+        case "header": renderer.target = match.players.firstIndex { $0.headTime < 0.1 }
+        case "shot": renderer.target = match.players.firstIndex { $0.kickTime < 0.1 }
+        default: break
+        }
+         renderer.cut(); lock.unlock() }
     func toggleMute() { sound?.toggleMute() }
 
     /// Eingaben werden im Main-Thread gelesen (60 Hz) und hier übergeben.
@@ -192,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay = NSHostingView(rootView: HUDView(m: game.hud))
         let root = NSView(frame: window.contentLayoutRect)
         for v in [game.view, overlay!] as [NSView] { v.frame = root.bounds; v.autoresizingMask = [.width, .height]; root.addSubview(v) }
-        window.contentView = root; window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        window.contentView = root; window.center(); if shot == nil { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) } else { window.orderBack(nil) }     // Bildtests stören kein laufendes Spiel
 
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [unowned self] e in
             if e.type == .flagsChanged { game.input.flags(e); return e }
@@ -232,16 +242,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Kommt die gesuchte Szene in dieser Partie nicht vor, die nächste versuchen.
                 while !game.skip(to: Double(arg("--at") ?? "20")!, until: { m in
                     switch what {
-                    case "goal": if case .goal(let t, _, _) = m.phase { return t < 3.5 }; return false
+                    case "goal": if case .goal(let t, _, _) = m.phase { return t < 5.8 }; return false
                     case "dive": return m.players.contains { $0.pose == .dive && $0.poseTime > 0.2 }
+                    case "slide": return m.players.contains { $0.pose == .slide }
+                    case "header": return m.players.contains { $0.headTime < 0.05 }
+                    case "shot": return m.players.contains { $0.kickTime < 0.05 && $0.kickPower > 0.75 && !$0.isKeeper }
                     case "corner": if case .restart(let r) = m.phase { return r.kind == .corner }; return false
                     case "throw": if case .restart(let r) = m.phase { return r.kind == .throwIn && r.spot.y > 0 }; return false
                     case "end": if case .fulltime = m.phase { return true }; return false
                     default: return false
                     }
-                }), ["goal", "dive", "corner", "throw"].contains(what), seed < 40 { seed += 1; game.start(seed: seed) }
+                }), ["goal", "dive", "slide", "header", "shot", "corner", "throw"].contains(what), seed < 40 { seed += 1; game.start(seed: seed) }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(arg("--wait") ?? "0.8")!) { self.capture(shot) }
+            if args.contains("--closeup") { game.closeup(arg("--scene") ?? "") }
+            let wait = Double(arg("--wait") ?? "0.8")!, frames = Int(arg("--frames") ?? "0")!, step = Double(arg("--step") ?? "0.08")!
+            // Bildfolge für Bewegungen: --frames 8 speichert vorab 8 Bilder im Abstand von --step Sekunden (0,08)
+            for i in 0..<frames {
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(i) * step) {
+                    let img = self.game.view.snapshot()
+                    try? NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .jpeg, properties: [:])!.write(to: URL(fileURLWithPath: shot.replacingOccurrences(of: ".png", with: String(format: "_%02d.jpg", i))))
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(frames) * step + 0.3) { self.capture(shot) }
         }
     }
 
@@ -273,7 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(CommandLine.arguments.contains("--shot") ? .accessory : .regular)
 let bar = NSMenu(), appItem = NSMenuItem(), viewItem = NSMenuItem()
 bar.addItem(appItem); bar.addItem(viewItem)
 appItem.submenu = NSMenu(); appItem.submenu!.addItem(withTitle: "Flutlicht beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

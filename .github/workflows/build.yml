@@ -1,0 +1,54 @@
+name: Bauen
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift build -c release --product SimCheck
+      - name: Partien simulieren
+        run: |
+          .build/release/SimCheck 60 1 | tee sim.txt
+          .build/release/SimCheck 60 1 fuzz | tee fuzz.txt
+          grep -q "^OK" sim.txt && grep -q "^OK" fuzz.txt
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: UNIVERSAL=1 ./build.sh
+      - name: Prüfen und packen
+        run: |
+          codesign --verify --deep --strict build/Flutlicht.app
+          lipo build/Flutlicht.app/Contents/MacOS/Flutlicht -verify_arch arm64 x86_64
+          ditto -c -k --keepParent build/Flutlicht.app Flutlicht-macOS.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Flutlicht-macOS
+          path: Flutlicht-macOS.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Flutlicht-macOS
+      - run: gh release create "$GITHUB_REF_NAME" Flutlicht-macOS.zip --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

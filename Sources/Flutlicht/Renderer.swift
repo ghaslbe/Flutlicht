@@ -7,7 +7,10 @@ final class Renderer {
     private let stadium: Stadium, ball = SCNNode(), ballShape = SCNNode()
     private var rigs: [PlayerRig] = [], officials: [(PlayerRig, Player)] = [], markers: [SCNNode] = [], aim = SCNNode()
     private var focus = F3(0, 0, 0), eye = F3(0, 30, 60), look = F3(0, 0, 0), fov = 27.0
-    private var excite: Float = 0.1, cutPending = true
+    private var excite: Float = 0.1, cutPending = true, star0: Int?
+    private var scars: [SCNNode] = [], lastScar = 0.0
+    /// Bildtest: Kamera bleibt dicht am Ballführenden.
+    var closeup = false, target: Int?
 
     init(_ m: Match) {
         stadium = Stadium(home: m.teams[0], away: m.teams[1])
@@ -15,13 +18,13 @@ final class Renderer {
         scene.background.contents = NSColor(srgbRed: 0.015, green: 0.025, blue: 0.06, alpha: 1)
         for (i, p) in m.players.enumerated() {
             let r = PlayerRig(p, team: m.teams[p.team], seed: i + p.name.count)
-            rigs.append(r); scene.rootNode.addChildNode(r.root)
+            rigs.append(r); r.add(to: scene.rootNode)
         }
         for n in 0..<3 {
             var p = Player.official(n)
             p.pos = n == 0 ? V2(-6, 6) : V2(0, n == 1 ? 35.6 : -35.6)
             let r = PlayerRig(p, team: m.teams[0], seed: 40 + n)
-            officials.append((r, p)); scene.rootNode.addChildNode(r.root)
+            officials.append((r, p)); r.add(to: scene.rootNode)
         }
         for t in 0..<2 {
             let g = SCNCone(topRadius: 0.24, bottomRadius: 0, height: 0.3), mat = SCNMaterial()
@@ -59,6 +62,21 @@ final class Renderer {
 
     func cut() { cutPending = true }
 
+    /// Grätschspuren im Rasen; die ältesten verschwinden wieder.
+    private func scar(_ p: Player, _ time: Double) {
+        guard time - lastScar > 0.03 else { return }
+        lastScar = time
+        let n: SCNNode
+        if scars.count < 160 {
+            let g = SCNPlane(width: 0.3, height: 0.36), k = SCNMaterial(); k.lightingModel = .lambert; k.writesToDepthBuffer = false
+            k.diffuse.contents = NSColor(srgbRed: 0.2, green: 0.17, blue: 0.07, alpha: 0.42); g.materials = [k]
+            n = SCNNode(geometry: g); n.castsShadow = false; scene.rootNode.addChildNode(n)
+        } else { n = scars.removeFirst() }
+        n.simdPosition = F3(Float(p.pos.x), 0.006, Float(p.pos.y))
+        n.simdOrientation = simd_quatf(angle: atan2(Float(p.facing.x), Float(p.facing.y)), axis: F3(0, 1, 0)) * simd_quatf(angle: -.pi / 2, axis: F3(1, 0, 0))
+        scars.append(n)
+    }
+
     /// Der Schiedsrichter hält Abstand zum Ball, die Assistenten laufen an der Linie mit.
     private func moveOfficial(_ k: Int, _ m: Match, _ dt: Double) {
         guard dt > 0 else { return }
@@ -73,20 +91,31 @@ final class Renderer {
         let look = len(p.vel) > 1.5 ? norm(p.vel) : norm(b - p.pos)
         p.facing = norm(p.facing + look * min(1, 7 * dt))
         officials[k].1 = p
-        officials[k].0.update(p, lead: 0, dt: Float(dt), carry: 0, cheer: false)
+        officials[k].0.update(p, lead: 0, dt: Float(dt), .init(ball: F3(Float(b.x), 0.1, Float(b.y))))
     }
 
     func update(_ m: Match, lead: Double, dt: Double, orbit: Bool) {
         let d = Float(dt)
         var cheerTeam: Int?, star: Int?
+        if closeup {
+            star = target ?? m.ball.owner ?? star0
+            if case .goal(_, _, let s) = m.phase { star = s }
+        }
+        if closeup { star0 = star }
         if case .goal(let t, let team, let sc) = m.phase { cheerTeam = team; if t < 4.6 { star = sc } }
         var throwing: Int?, frozen = false
         if case .restart(let r) = m.phase { frozen = true; if r.kind == .throwIn { throwing = r.taker } }
+        let ballAt = F3(Float(m.ball.pos.x), Float(m.ball.pos.y), Float(m.ball.pos.z))
         for (i, r) in rigs.enumerated() {
             let p = m.players[i]
-            var carry = 0
-            if throwing == i { carry = 2 } else if p.isKeeper, m.ball.owner == i, m.ball.pos.y > 0.6 { carry = 1 }
-            r.update(p, lead: lead, dt: d, carry: carry, cheer: cheerTeam == p.team && !p.isKeeper)
+            var x = PlayerRig.Context(ball: ballAt, hasBall: m.ball.owner == i)
+            if throwing == i { x.carry = 2 } else if p.isKeeper, m.ball.owner == i, m.ball.pos.y > 0.6 { x.carry = 1 }
+            if m.ball.owner == i, m.inputs[p.team] != nil { x.windup = Float(m.charge[p.team]) }
+            if case .goal(let t, let team, let scorer) = m.phase, !p.isKeeper {
+                x.mood = i == scorer ? .scorer(6 - t) : p.team == team ? .joy : .sad
+            }
+            r.update(p, lead: lead, dt: d, x)
+            if p.pose == .slide, p.poseTime < 0.4, dt > 0 { scar(p, m.time) }
         }
         for k in officials.indices { moveOfficial(k, m, dt) }
         let v = m.ball.vel, lead = frozen ? 0 : lead
@@ -114,6 +143,7 @@ final class Renderer {
         if let s = star {
             let p = m.players[s]
             wantLook = F3(Float(p.pos.x), 1.2, Float(p.pos.y)); wantEye = wantLook + F3(p.pos.x > 0 ? -7 : 7, 1.6, 9); wantFov = 34; rate = 4
+            if closeup { wantLook.y = 0.9; wantEye = wantLook + F3(0.6, 0.5, 5.2); wantFov = 28; rate = 30 }
         } else {
             // Geht stark mit zur Kameraseite, damit Seitenlinie und Einwerfer im Bild bleiben.
             wantLook = F3(f.x, 0, f.z * 0.8 + 3); wantEye = F3(f.x * 0.86, 27, 57 + f.z * 0.3)
