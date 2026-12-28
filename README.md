@@ -10,7 +10,6 @@ Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). 
 ![Einwurf](docs/einwurf.jpg)
 
     ./build.sh run                      # bauen und starten (build/Flutlicht.app)
-    python3 tools/make_audio.py         # fehlende Sprach- und Tondateien erzeugen (braucht ffmpeg, Qwen3-TTS und Stable Audio; Adressen über TTS_URL und SFX_URL)
     swift build -c release --product SimCheck && .build/release/SimCheck 60 1        # 60 Partien Computer gegen Computer prüfen
     .build/release/SimCheck 60 1 fuzz   # dasselbe mit zufälligen Spielereingaben
 
@@ -19,7 +18,7 @@ Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). 
 | `Sources/MatchCore` | Spielregeln, Ballphysik, KI. Ohne Grafik, daher separat testbar |
 | `Sources/Flutlicht` | Stadion, Figuren, Kamera, HUD, Eingabe, Ton |
 | `Sources/SimCheck` | Prüfprogramm für Regeln und Balance |
-| `Assets/audio` | erzeugte Sprach- und Tondateien |
+| `Assets/audio` | alle Sprach- und Tondateien, fertig enthalten |
 
 Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu --at 20 --seed 3` (Bewegungen: `--closeup --frames 8 --step 0.08`, weitere Szenen `slide|header|shot|card|second|red|penalty`, `--human` für die Sicht des Spielers)
 Filmsequenz: `--clip 15 --frames 125 --lead 3` speichert Einzelbilder mit fester Bildrate, daraus entsteht `docs/spiel.webp`.
