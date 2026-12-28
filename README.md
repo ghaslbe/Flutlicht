@@ -65,5 +65,5 @@ Das Heimteam spielt in beiden Halbzeiten nach rechts, einen Seitenwechsel gibt e
 ## Fertige App von GitHub
 
 Jeder Push auf `main` wird auf GitHub gebaut und getestet. Unter *Actions* den neuesten Lauf öffnen und unten `Flutlicht-macOS` laden (GitHub-Anmeldung nötig).
-Mit einem Tag wie `v0.2` entsteht zusätzlich ein Release zum Herunterladen für alle.
+Mit einem Tag wie `v0.3` entsteht zusätzlich ein Release zum Herunterladen für alle.
 Die App ist nicht bei Apple beglaubigt. Beim ersten Start blockiert macOS sie deshalb: danach unter *Systemeinstellungen → Datenschutz & Sicherheit* auf „Dennoch öffnen“ klicken.
