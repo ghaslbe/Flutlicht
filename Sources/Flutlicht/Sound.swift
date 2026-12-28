@@ -193,6 +193,9 @@ final class Sound {
         lastLine["fans" + prefix] = k; play(k, v)
     }
 
+    /// Aufbrandendes Stadion zum Titelbild.
+    func opening() { queue.async { [self] in fans("rise", 0.5) } }
+
     func intro(home: TeamInfo, away: TeamInfo) {
         queue.async { [self] in
             speakingUntil = .distantPast        // Nachbericht der letzten Partie abbrechen

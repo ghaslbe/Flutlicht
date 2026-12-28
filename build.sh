@@ -7,8 +7,9 @@ ARCHS=(); [[ -n "$UNIVERSAL" ]] && ARCHS=(--arch arm64 --arch x86_64)
 swift build -c release --product Flutlicht $ARCHS
 BIN=$(swift build -c release $ARCHS --show-bin-path)
 APP=build/Flutlicht.app
-mkdir -p $APP/Contents/MacOS $APP/Contents/Resources/audio
+mkdir -p $APP/Contents/MacOS $APP/Contents/Resources/audio $APP/Contents/Resources/bilder
 rsync -a --delete --exclude '.*' Assets/audio/ $APP/Contents/Resources/audio/
+rsync -a --delete --exclude '.*' Assets/bilder/ $APP/Contents/Resources/bilder/
 rm -f $APP/Contents/MacOS/Flutlicht
 cp "$BIN/Flutlicht" $APP/Contents/MacOS/Flutlicht
 cat > $APP/Contents/Info.plist <<'P'

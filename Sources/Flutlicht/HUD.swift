@@ -32,7 +32,7 @@ struct Curtain: Equatable {
 /// Bauchbinde unten links.
 struct Lower: Equatable { let title: String, sub: String, team: Int, card: Card? }
 
-enum Screen { case menu, playing, paused, finished }
+enum Screen { case title, menu, playing, paused, finished }
 enum Mode: String, CaseIterable, Identifiable { case solo = "1 Spieler", duo = "2 Spieler", watch = "Zuschauen"; var id: String { rawValue } }
 
 final class HUDModel: ObservableObject {
@@ -51,6 +51,7 @@ final class HUDModel: ObservableObject {
     @Published var cursor = 5          // Menüzeile für den Controller: 0 Heim … 4 Halbzeit, 5 Anpfiff
     @Published var teams = [TeamInfo.all[0], TeamInfo.all[1]]
     var start: () -> Void = {}, resume: () -> Void = {}, toMenu: () -> Void = {}
+    func leaveTitle() { if screen == .title { withAnimation(.easeInOut(duration: 0.6)) { screen = .menu } } }
     var canStart: Bool { mode != .duo || pads > 0 }
 
     func change(_ d: Int) {
@@ -146,6 +147,7 @@ struct HUDView: View {
         ZStack {
             if m.screen == .playing || m.screen == .paused { game }
             switch m.screen {
+            case .title: TitleView(m: m).transition(.opacity)
             case .menu: MenuView(m: m)
             case .paused: panel("Pause") { Controls(ps: m.playStation); Button("Weiterspielen") { m.resume() }.buttonStyle(Big()).keyboardShortcut(.defaultAction); Button("Zum Menü") { m.toMenu() }.buttonStyle(Big(quiet: true)) }
             case .finished: panel("Abpfiff") { result; Button("Revanche") { m.start() }.buttonStyle(Big()).keyboardShortcut(.defaultAction); Button("Zum Menü") { m.toMenu() }.buttonStyle(Big(quiet: true)) }
@@ -286,6 +288,37 @@ struct Controls: View {
 struct Mark: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View { content.overlay { if on { Rectangle().stroke(lime, lineWidth: 3).padding(-6) } } }
+}
+
+/// Titelbild beim Programmstart: langsame Kamerafahrt, Schriftzug schiebt sich herein. Jede Taste oder ein Klick überspringt.
+struct TitleView: View {
+    static let picture = Bundle.main.url(forResource: "titel", withExtension: "jpg", subdirectory: "bilder").flatMap(NSImage.init(contentsOf:))
+    @ObservedObject var m: HUDModel
+    @State private var moving = false
+    @State private var shown = false
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Color.black
+                if let p = Self.picture {
+                    Image(nsImage: p).resizable().interpolation(.high).scaledToFill().frame(width: g.size.width, height: g.size.height)
+                        .scaleEffect(moving ? 1.1 : 1.0, anchor: .init(x: 0.6, y: 0.4)).clipped()
+                }
+                LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .leading, endPoint: .center)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("FLUTLICHT").font(.system(size: g.size.width * 0.07, weight: .black)).italic().foregroundStyle(lime).shadow(color: .black.opacity(0.6), radius: 14)
+                        .fixedSize().offset(x: shown ? 0 : -g.size.width * 0.6)
+                    Rectangle().fill(.white).frame(width: shown ? g.size.width * 0.4 : 0, height: 5)
+                    Text("Fußball mit großer Klappe").font(.system(size: g.size.width * 0.019, weight: .bold)).padding(.top, 14).opacity(shown ? 1 : 0)
+                }.padding(.leading, g.size.width * 0.05).padding(.top, g.size.height * 0.36)
+            }
+        }.ignoresSafeArea().contentShape(Rectangle()).onTapGesture { m.leaveTitle() }
+            .accessibilityLabel("Flutlicht, Titelbild")
+            .onAppear {
+                withAnimation(.easeOut(duration: 6)) { moving = true }
+                withAnimation(.spring(duration: 0.7, bounce: 0.2).delay(0.35)) { shown = true }
+            }
+    }
 }
 
 struct MenuView: View {

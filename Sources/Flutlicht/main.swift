@@ -51,6 +51,13 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         sound?.intro(home: match.teams[0], away: match.teams[1])
     }
 
+    /// Titelbild vor dem Menü, verschwindet nach 4,5 Sekunden von selbst.
+    func title() {
+        guard TitleView.picture != nil else { return }
+        hud.screen = .title; sound?.opening()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in self?.hud.leaveTitle() }
+    }
+
     private func colorPads() {
         let duo = hud.mode == .duo && InputHub.controllers.count >= 2
         for n in InputHub.controllers.indices { input.light(n, hud.teams[(duo && n == 1) || (hud.mode == .duo && !duo) ? 1 : 0].shirt) }
@@ -94,6 +101,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
 
     private func navigate(_ k: InputHub.Nav) {
         switch (hud.screen, k) {
+        case (.title, _): hud.leaveTitle()
         case (.menu, .up): hud.cursor = max(0, hud.cursor - 1)
         case (.menu, .down): hud.cursor = min(5, hud.cursor + 1)
         case (.menu, .left): hud.change(-1)
@@ -256,9 +264,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for v in [game.view, overlay!] as [NSView] { v.frame = root.bounds; v.autoresizingMask = [.width, .height]; root.addSubview(v) }
         window.contentView = root; window.center(); if shot == nil { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) } else { window.orderBack(nil) }     // Bildtests stören kein laufendes Spiel
 
+        if shot == nil || arg("--scene") == "title" { game.title() }
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [unowned self] e in
             if e.type == .flagsChanged { game.input.flags(e); return e }
             if e.modifierFlags.contains(.command) { return e }
+            if game.hud.screen == .title { if e.type == .keyDown, !e.isARepeat { game.hud.leaveTitle() }; return nil }
             let playing = game.hud.screen == .playing
             if e.type == .keyDown, !e.isARepeat {
                 if e.keyCode == 53 { game.togglePause(); return nil }
@@ -287,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let shot {
             var clipSeed: UInt64 = 3
-            if arg("--scene") != "menu" {
+            if arg("--scene") != "menu", arg("--scene") != "title" {
                 if arg("--scene") != "solo", !args.contains("--human") { game.hud.mode = .watch }
                 var seed = UInt64(arg("--seed") ?? "3")!
                 defer { clipSeed = seed }

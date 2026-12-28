@@ -21,12 +21,13 @@ Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). 
 | `Sources/Flutlicht` | Stadion, Figuren, Kamera, HUD, Eingabe, Ton |
 | `Sources/SimCheck` | Prüfprogramm für Regeln und Balance |
 | `Assets/audio` | alle Sprach- und Tondateien, fertig enthalten |
+| `Assets/bilder` | Titelbild |
 
-Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu --at 20 --seed 3` (Bewegungen: `--closeup --frames 8 --step 0.08`, weitere Szenen `slide|header|shot|card|second|red|penalty`, `--human` für die Sicht des Spielers)
+Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu|title --at 20 --seed 3` (Bewegungen: `--closeup --frames 8 --step 0.08`, weitere Szenen `slide|header|shot|card|second|red|penalty`, `--human` für die Sicht des Spielers)
 Filmsequenz: `--clip 15 --frames 125 --lead 3` speichert Einzelbilder mit fester Bildrate, daraus entstehen `docs/spiel.webp` und `docs/elfmeter.webp`.
 Controller-Diagnose: dasselbe Programm mit `--pads`. Sprecher-Protokoll: `--log-voice`.
 
-Der Kommentator ist eine KI-generierte Stimme (Qwen3-TTS, Stimme `daniel`), Geräusche und Musik stammen aus Stable Audio 3.
+Der Kommentator ist eine KI-generierte Stimme (Qwen3-TTS, Stimme `daniel`), Geräusche und Musik stammen aus Stable Audio 3, das Titelbild aus FLUX.3 Klein.
 
 ## Steuerung
 
