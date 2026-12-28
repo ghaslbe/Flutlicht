@@ -1,5 +1,7 @@
 # Flutlicht
 
+![Flutlicht: Fußball mit großer Klappe](docs/titel.jpg)
+
 Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). Alle Vereine, Spieler und Werbebanden sind erfunden.
 
 **Unterstützt PS4-Controller** (DualShock 4) mit Vibration. Ein oder zwei Spieler, spielbar auch mit der Tastatur.
