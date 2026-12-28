@@ -122,6 +122,16 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         DispatchQueue.main.async { if self.hud.mode != .watch { for n in InputHub.controllers.indices.prefix(2) { self.input.rumble(n, s.0, s.1) } } }
     }
 
+    var time: Double { match.time }
+    /// Aufnahmemodus: genau ein Bild weiterrechnen.
+    private var clipStep = 0.0
+    func advanceClip(_ dt: Double) {
+        Clip.advance(dt)
+        lock.lock(); clipStep = dt; lock.unlock()
+        view.sceneTime += dt
+        renderer(view, updateAtTime: 0)
+    }
+
     /// Für automatische Bildtests: Spiel ohne Darstellung vorspulen.
     @discardableResult func skip(to t: Double, until stop: (Match) -> Bool = { _ in false }) -> Bool {
         lock.lock(); defer { lock.unlock() }
@@ -132,9 +142,11 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     }
 
     func renderer(_ r: SCNSceneRenderer, updateAtTime now: TimeInterval) {
+        if Clip.time != nil, !Thread.isMainThread { return }     // Aufnahme rechnet nur im Main-Thread, sonst warten beide aufeinander
         lock.lock(); defer { lock.unlock() }
         guard let match, let renderer else { return }
-        let dt = min(now - (last ?? now), 0.1); last = now
+        let dt = Clip.time == nil ? min(now - (last ?? now), 0.1) : clipStep; last = now
+        clipStep = 0
         if dt > 0 { fps += (1 / dt - fps) * 0.05 }
         if running {
             for t in 0..<2 where match.inputs[t] != nil { match.inputs[t] = pads[t] ?? PadInput() }
@@ -148,7 +160,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         SCNTransaction.commit()
         frame += 1
         if frame % 2 == 0 { sound?.ambience(menu: demo, match) }
-        if frame % 5 == 0 { publish(match) }
+        if frame % 5 == 0 || Clip.time != nil { publish(match) }
         if case .fulltime = match.phase, running {
             running = false
             let d = demo, ended = match
@@ -186,7 +198,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
             DispatchQueue.main.async {
                 self.curtainID += 1; let id = self.curtainID
                 self.hud.lower = nil; self.hud.curtain = .init(id: id, kind: k, a: a, b: b, text: text)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { if self.curtainID == id { self.hud.curtain = nil } }
+                Clip.later(1.05) { if self.curtainID == id { self.hud.curtain = nil } }
             }
         default: break
         }
@@ -195,10 +207,12 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     private func len2(_ v: V3) -> Double { v.x * v.x + v.y * v.y + v.z * v.z }
 
     private func lower(_ l: Lower, after: Double, for t: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
-            guard self.hud.screen == .playing else { return }
-            self.hud.lower = l
-            DispatchQueue.main.asyncAfter(deadline: .now() + t) { if self.hud.lower == l { self.hud.lower = nil } }
+        DispatchQueue.main.async {
+            Clip.later(after) {
+                guard self.hud.screen == .playing else { return }
+                self.hud.lower = l
+                Clip.later(t) { if self.hud.lower == l { self.hud.lower = nil } }
+            }
         }
     }
 
@@ -206,7 +220,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         DispatchQueue.main.async {
             self.bannerID += 1; let id = self.bannerID
             self.hud.banner = s
-            DispatchQueue.main.asyncAfter(deadline: .now() + t) { if self.bannerID == id { self.hud.banner = nil } }
+            Clip.later(t) { if self.bannerID == id { self.hud.banner = nil } }
         }
     }
 
@@ -272,9 +286,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if let shot {
+            var clipSeed: UInt64 = 3
             if arg("--scene") != "menu" {
                 if arg("--scene") != "solo", !args.contains("--human") { game.hud.mode = .watch }
                 var seed = UInt64(arg("--seed") ?? "3")!
+                defer { clipSeed = seed }
                 game.start(seed: seed)
                 let what = arg("--scene")
                 // Kommt die gesuchte Szene in dieser Partie nicht vor, die nächste versuchen.
@@ -291,6 +307,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }), ["goal", "dive", "slide", "header", "shot", "throw"].contains(what), seed < 40 { seed += 1; game.start(seed: seed) }
             }
+            // --lead 3: dieselbe Partie noch einmal, aber 3 Sekunden vor der gefundenen Szene beginnen
+            if let lead = arg("--lead").flatMap(Double.init) { let t = game.time; game.start(seed: clipSeed); game.skip(to: t - lead) }
             switch arg("--scene") {          // seltene Szenen direkt herbeiführen
             case "corner": game.provoke(.corner, nil)
             case "penalty": game.provoke(.penalty, nil)
@@ -302,6 +320,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if args.contains("--closeup") { game.closeup(arg("--scene") ?? "") }
             let wait = Double(arg("--wait") ?? "0.8")!, frames = Int(arg("--frames") ?? "0")!, step = Double(arg("--step") ?? "0.08")!
             // Bildfolge für Bewegungen: --frames 8 speichert vorab 8 Bilder im Abstand von --step Sekunden (0,08)
+            // --clip 15: Bildfolge mit fester Bildrate, unabhängig von der Rechenzeit (für docs/spiel.webp)
+            if let rate = arg("--clip").flatMap(Double.init) { record(shot, frames, 1 / rate, 0); return }
             for i in 0..<frames {
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(i) * step) {
                     let img = self.compose()
@@ -309,6 +329,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(frames) * step + 0.3) { self.capture(shot) }
+        }
+    }
+
+    private func record(_ path: String, _ n: Int, _ dt: Double, _ i: Int) {
+        if i == 0 { Clip.time = 0; game.view.isPlaying = false; game.view.rendersContinuously = false }
+        if i == n { exit(0) }
+        game.advanceClip(dt)
+        // Kurz an die Ereignisschleife zurückgeben, damit das HUD den neuen Stand zeichnet.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+            autoreleasepool {
+                try? NSBitmapImageRep(data: self.compose().tiffRepresentation!)!.representation(using: .jpeg, properties: [.compressionFactor: 0.95])!
+                    .write(to: URL(fileURLWithPath: path.replacingOccurrences(of: ".png", with: String(format: "_%03d.jpg", i))))
+            }
+            self.record(path, n, dt, i + 1)
         }
     }
 

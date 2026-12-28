@@ -77,7 +77,8 @@ public final class Match {
     // MARK: Hilfen
 
     /// Angriffsrichtung auf der x-Achse; nach der Halbzeit getauscht.
-    public func dir(_ t: Int) -> Double { (t == 0) == (half == 1) ? 1 : -1 }
+    /// Angriffsrichtung. Bewusst ohne Seitenwechsel: Heim spielt immer nach rechts, sonst schießt man nach der Pause aufs falsche Tor.
+    public func dir(_ t: Int) -> Double { t == 0 ? 1 : -1 }
     func goal(attackedBy t: Int) -> V2 { V2(dir(t) * Field.hx, 0) }
     func idx(_ t: Int, _ s: Int) -> Int { t * 11 + s }
     func range(_ t: Int) -> [Int] { squad[t] }
@@ -293,7 +294,7 @@ public final class Match {
                 early[t] = nil
                 switch e {
                 case .pass(let k): if let m = passTarget(c, aim: len(n.move) > 0.2 ? norm(n.move) : players[c].facing, kind: k) { self.pass(c, to: m, kind: k); continue }
-                case .shot(let v): if n.shoot { charging[t] = true; charge[t] = v } else { shoot(c, power: v, aim: n.move.y, finesse: n.change); charge[t] = 0; continue }
+                case .shot(let v): if n.shoot { charging[t] = true; charge[t] = v } else { strike(c, power: v, move: n.move, finesse: n.change); charge[t] = 0; continue }
                 }
             }
             if ball.owner == c {
@@ -316,7 +317,7 @@ public final class Match {
                     else {
                         var canShoot = true
                         if case .restart(let r) = phase, r.kind == .throwIn { canShoot = false }
-                        if canShoot { shoot(c, power: charge[t], aim: n.move.y, finesse: n.change) }
+                        if canShoot { strike(c, power: charge[t], move: n.move, finesse: n.change) }
                         charging[t] = false; charge[t] = 0
                     }
                 } else if change, case .play = phase { sendRunner(c, aim: aim) }
@@ -416,6 +417,18 @@ public final class Match {
         if inputs[t] != nil { controlled[t] = m }
     }
 
+    /// Schusstaste des Menschen: in Tornähe ein Torschuss, weiter weg ein Befreiungsschlag in Stickrichtung.
+    func strike(_ i: Int, power: Double, move: V2, finesse: Bool) {
+        let p = players[i], from = ball.pos.flat
+        guard len(goal(attackedBy: p.team) - from) > 42 else { shoot(i, power: power, aim: move.y, finesse: finesse); return }
+        var way = len(move) > 0.2 ? norm(move) : p.facing
+        // Im eigenen Strafraum nie aufs eigene Tor.
+        if inBox(from, of: p.team), way.x * dir(p.team) < 0.3 { way = norm(V2(dir(p.team) * 0.4, way.y)) }
+        let (h, up) = launch(8 + 14 * power, flight: 0.9 + 0.9 * power, rise: 0)
+        release(i, V3(way.x * h, up, way.y * h))
+        intended = nil; passFrom = nil; shotLive = false
+    }
+
     /// `aim` -1...1 wählt die Torecke auf der Querachse, `power` bestimmt Tempo und Höhe.
     /// `finesse` = Schlenzer: langsamer, genauer und mit viel Effet.
     func shoot(_ i: Int, power: Double, aim: Double, finesse: Bool = false) {
@@ -423,7 +436,7 @@ public final class Match {
         let g = goal(attackedBy: t)
         let dist = len(g - from)
         let press = clamp(1.6 - nearestOpponent(i), 0, 1)
-        let err = (1.08 - p.shooting * skill(t)) * (0.12 + 0.10 * press + 0.14 * power * power) * ease(t, [1.8, 1.4, 1.05], [1, 1, 1]) * (finesse ? 0.62 : 1)
+        let err = (1.08 - p.shooting * skill(t)) * (0.12 + 0.10 * press + 0.14 * power * power) * ease(t, [1.8, 1.4, 1.05], [0.65, 0.7, 0.8]) * (finesse ? 0.62 : 1)
         let corner = abs(aim) > 0.2 ? clamp(aim, -1, 1) * 3.05 : rng.range(-1.6, 1.6)
         let off = angleBetween(p.facing, g - from)
         let v = rotate(V2(g.x, corner) - from, rng.gauss() * err * (1 + off * 0.5))
@@ -869,7 +882,7 @@ public final class Match {
         let s = len(ball.vel)
         let shot = shotLive && players[lastKicker].team != p.team
         let stretch = clamp(along / 1.45, 0, 1)
-        if s > 12, rng.next() > 0.91 + ease(1 - p.team, [0.07, 0.04, 0], [0, 0, 0]) - 0.4 * stretch * (1.3 - p.keeping) - (s > 27 ? 0.12 : 0) { players[i].touchBlock = 0.4; return false }
+        if s > 12, rng.next() > 0.91 + ease(1 - p.team, [0.07, 0.04, 0], [0, 0, 0]) - ease(p.team, [0.1,0.09,0.03], [0, 0, 0]) - 0.4 * stretch * (1.3 - p.keeping) - (s > 27 ? 0.12 : 0) { players[i].touchBlock = 0.4; return false }
         if shot { stats[p.team].saves += 1; events.append(.save) }
         lastTouch = p.team
         if s < 15 || rng.next() < 0.55 - 0.45 * stretch { gain(i) }

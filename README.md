@@ -2,6 +2,10 @@
 
 Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). Alle Vereine, Spieler und Werbebanden sind erfunden.
 
+**Unterstützt PS4-Controller** (DualShock 4) mit Vibration. Ein oder zwei Spieler, spielbar auch mit der Tastatur.
+
+![Tor im Spiel](docs/spiel.webp)
+
 ![Spielszene](docs/spiel.jpg)
 ![Einwurf](docs/einwurf.jpg)
 
@@ -18,9 +22,34 @@ Natives 3D-Fußballspiel für macOS (Swift, SceneKit, SwiftUI, GameController). 
 | `Assets/audio` | erzeugte Sprach- und Tondateien |
 
 Bildtest: `build/Flutlicht.app/Contents/MacOS/Flutlicht --shot bild.png --scene solo|watch|goal|dive|corner|end|menu --at 20 --seed 3` (Bewegungen: `--closeup --frames 8 --step 0.08`, weitere Szenen `slide|header|shot|card|second|red|penalty`, `--human` für die Sicht des Spielers)
+Filmsequenz: `--clip 15 --frames 125 --lead 3` speichert Einzelbilder mit fester Bildrate, daraus entsteht `docs/spiel.webp`.
 Controller-Diagnose: dasselbe Programm mit `--pads`. Sprecher-Protokoll: `--log-voice`.
 
 Der Kommentator ist eine KI-generierte Stimme (Qwen3-TTS, Stimme `daniel`), Geräusche und Musik stammen aus Stable Audio 3.
+
+## Steuerung
+
+Der PS4-Controller funktioniert per Bluetooth oder USB. Für Bluetooth am Controller *Share* und die *PS-Taste* gedrückt halten, bis die Leuchte blinkt, dann in den Systemeinstellungen des Macs unter *Bluetooth* verbinden. Auch DualSense- und Xbox-Controller werden erkannt, bei Xbox zeigt das Spiel A B X Y an.
+
+| Mit Ball · ohne Ball | PS4-Controller | Tastatur |
+|---|---|---|
+| Laufen | linker Stick / Steuerkreuz | WASD / Pfeile |
+| Sprint | R1 / R2 | Shift |
+| Pass · Spielerwechsel | ✕ | J / Leertaste |
+| Schuss (halten) · Zweikampf | ○ | K |
+| Flanke · Grätsche | □ | L |
+| Steilpass · Torwart raus | △ | I |
+| Mitspieler schicken · wechseln | L1 | Q |
+| Doppelpass | L1 + ✕ | Q + J |
+| Schlenzer | L1 + ○ | Q + K |
+| Abschirmen · Stellen | L2 | E |
+| Pause · Ton | Options · – | Esc · M |
+
+Bei zwei Spielern reicht ein Controller, der andere spielt dann mit der Tastatur.
+
+## Schießen
+
+Das Heimteam spielt in beiden Halbzeiten nach rechts, einen Seitenwechsel gibt es nicht. In Tornähe (bis 42 m) geht die Schusstaste immer aufs gegnerische Tor, weiter weg wird sie zum Befreiungsschlag in Stickrichtung.
 
 ## Karten und Elfmeter
 

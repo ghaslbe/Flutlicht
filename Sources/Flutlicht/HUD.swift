@@ -8,9 +8,25 @@ struct Snapshot {
     var stats = [TeamStats(), TeamStats()], scorers: [(team: Int, name: String, minute: Int)] = []
 }
 
+/// Aufnahmemodus: Spiel und HUD laufen mit fester Zeit je Bild statt in Echtzeit, damit das Speichern nichts ausbremst.
+enum Clip {
+    static var time: Double?
+    private static var jobs: [(Double, () -> Void)] = []
+    static var now: Date { time.map { Date(timeIntervalSinceReferenceDate: $0) } ?? Date() }
+    /// Nur im Main-Thread.
+    static func later(_ t: Double, _ f: @escaping () -> Void) {
+        if let now = time { jobs.append((now + t, f)) } else { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+    }
+    static func advance(_ dt: Double) {
+        time! += dt
+        let due = jobs.filter { $0.0 <= time! }; jobs.removeAll { $0.0 <= time! }
+        due.forEach { $0.1() }
+    }
+}
+
 /// Laufende Überblendung.
 struct Curtain: Equatable {
-    let id: Int, kind: Wipe, a: V3, b: V3, text: String, start = Date()
+    let id: Int, kind: Wipe, a: V3, b: V3, text: String, start = Clip.now
     static func == (l: Curtain, r: Curtain) -> Bool { l.id == r.id }
 }
 /// Bauchbinde unten links.
@@ -62,7 +78,7 @@ struct CurtainView: View {
     let c: Curtain
     var body: some View {
         TimelineView(.animation) { x in
-            Canvas { g, s in draw(&g, s, x.date.timeIntervalSince(c.start)) }
+            Canvas { g, s in draw(&g, s, (Clip.time == nil ? x.date : Clip.now).timeIntervalSince(c.start)) }
         }.allowsHitTesting(false).ignoresSafeArea()
     }
 
