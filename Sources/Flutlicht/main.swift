@@ -51,11 +51,24 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         sound?.intro(home: match.teams[0], away: match.teams[1])
     }
 
-    /// Titelbild vor dem Menü, verschwindet nach 4,5 Sekunden von selbst.
+    /// Titelbild vor dem Menü, verschwindet nach 3,8 Sekunden von selbst.
     func title() {
         guard TitleView.picture != nil else { return }
-        hud.screen = .title; sound?.opening()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in self?.hud.leaveTitle() }
+        hud.screen = .title
+        waitForPicture(0)
+    }
+
+    /// Die Zeit läuft erst, wenn wirklich gezeichnet wird: Stadion und Ton laden vorher noch.
+    private func waitForPicture(_ tries: Int) {
+        lock.lock(); let drawn = frame; lock.unlock()
+        guard drawn > 10 || tries > 100 else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.waitForPicture(tries + 1) }; return }
+        let t0 = Date(), log = CommandLine.arguments.contains("--shot")
+        if log { print("Titelbild sichtbar, gewartet: \(tries) x 0,05 s") }
+        hud.titleRunning = true; sound?.opening()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) { [weak self] in
+            if log { print(String(format: "Titelbild nach %.1f s ausgeblendet", Date().timeIntervalSince(t0))) }
+            self?.hud.leaveTitle()
+        }
     }
 
     private func colorPads() {

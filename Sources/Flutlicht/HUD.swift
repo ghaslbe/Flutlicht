@@ -37,6 +37,7 @@ enum Mode: String, CaseIterable, Identifiable { case solo = "1 Spieler", duo = "
 
 final class HUDModel: ObservableObject {
     @Published var screen = Screen.menu
+    @Published var titleRunning = false
     @Published var snap = Snapshot()
     @Published var banner: String?
     @Published var curtain: Curtain?
@@ -51,7 +52,7 @@ final class HUDModel: ObservableObject {
     @Published var cursor = 5          // Menüzeile für den Controller: 0 Heim … 4 Halbzeit, 5 Anpfiff
     @Published var teams = [TeamInfo.all[0], TeamInfo.all[1]]
     var start: () -> Void = {}, resume: () -> Void = {}, toMenu: () -> Void = {}
-    func leaveTitle() { if screen == .title { withAnimation(.easeInOut(duration: 0.6)) { screen = .menu } } }
+    func leaveTitle() { if screen == .title, titleRunning { withAnimation(.easeInOut(duration: 0.6)) { screen = .menu } } }
     var canStart: Bool { mode != .duo || pads > 0 }
 
     func change(_ d: Int) {
@@ -314,7 +315,7 @@ struct TitleView: View {
             }
         }.ignoresSafeArea().contentShape(Rectangle()).onTapGesture { m.leaveTitle() }
             .accessibilityLabel("Flutlicht, Titelbild")
-            .onAppear {
+            .onChange(of: m.titleRunning) {
                 withAnimation(.easeOut(duration: 6)) { moving = true }
                 withAnimation(.spring(duration: 0.7, bounce: 0.2).delay(0.35)) { shown = true }
             }
