@@ -138,6 +138,39 @@ LINES = {
     "leadgoal": [
         "Die Führung! Jetzt muss der Gegner aufmachen.",
     ],
+    "yellow": [
+        "Gelb! Da gibt es nichts zu diskutieren.",
+        "Der Schiedsrichter greift zur Brusttasche. Gelbe Karte!",
+        "Gelb. Die Farbe passt gar nicht zum Trikot.",
+        "Verwarnung! Jetzt muss er aufpassen, sonst ist er bald früher unter der Dusche.",
+    ],
+    "red": [
+        "Rot! Glatt Rot! Der Arbeitstag ist beendet!",
+        "Rote Karte! Jetzt wird es eng, einer weniger auf dem Platz!",
+        "Platzverweis! Die gute Nachricht: Das warme Wasser reicht noch für alle.",
+    ],
+    "secondyellow": [
+        "Gelb Rot! Er darf schon mal duschen gehen!",
+        "Die zweite Gelbe! Damit ist das Spiel für ihn vorbei!",
+    ],
+    "spotwait": [
+        "Jetzt wird es ganz still im Stadion. Nur er, der Ball und der Torwart.",
+        "Elf Meter. Ein Schuss. Meine Oma schaut gerade weg.",
+        "Der Torwart macht sich groß. Der Schütze atmet noch einmal durch.",
+    ],
+    "spotgoal": [
+        "Verwandelt! Eiskalt vom Punkt!",
+        "Drin! Nerven wie Drahtseile!",
+        "Der Elfmeter sitzt! Der Torwart ist ohne Chance!",
+    ],
+    "spotsaved": [
+        "Gehalten! Der Torwart hält den Elfmeter!",
+        "Er hat ihn! Was für ein Teufelskerl im Tor!",
+    ],
+    "spotmiss": [
+        "Verschossen! Das darf doch nicht wahr sein!",
+        "Daneben! Den Ball sucht man morgen noch auf dem Parkplatz!",
+    ],
 }
 FACTS = {  # frei erfundene Anekdoten zu erfundenen Spielern
     "hagedorn": "Wussten Sie, dass Hagedorn seine Tore in ein Tagebuch schreibt? Es ist ein sehr dünnes Tagebuch.",
@@ -206,6 +239,22 @@ SOUNDS = {  # Name: (Prompt, Sekunden, Modell, Seed, Art)
     "whistle": ("one short referee whistle blow, football match, outdoors", 2, "sm-sfx", 6, "hit"),
     "whistle_long": ("one long referee whistle blow, end of football match", 3, "sm-sfx", 6, "hit"),
     "post": ("football hitting the metal goal post, one loud metallic clang", 2, "sm-sfx", 7, "hit"),
+    "scream_0": ("sudden loud excited shout of a huge football stadium crowd the moment a shot is taken, thousands of fans scream, live field recording", 3, "sm-sfx", 31, "shot"),
+    "scream_1": ("stadium crowd yells aaaah in excitement as the striker shoots, short burst, live field recording", 3, "sm-sfx", 32, "shot"),
+    "scream_2": ("football fans suddenly scream in excitement, short intense crowd reaction, stadium, live recording", 3, "sm-sfx", 33, "shot"),
+    "rise_0": ("football stadium crowd noise swelling louder and louder with anticipation as the team attacks, live field recording", 5, "sm-sfx", 41, "shot"),
+    "rise_1": ("large crowd in a stadium getting excited, rising cheers and shouts, building tension, live recording", 5, "sm-sfx", 42, "shot"),
+    "groan_1": ("huge football crowd groans in disappointment, collective ohhh after a missed chance, live recording", 4, "sm-sfx", 43, "shot"),
+    "groan_2": ("stadium crowd gasps and sighs after the ball goes just wide, live recording", 4, "sm-sfx", 44, "shot"),
+    "boo_0": ("angry football stadium crowd booing and whistling loudly at the referee, live field recording", 5, "sm-sfx", 51, "shot"),
+    "boo_1": ("thousands of football fans whistling shrill in protest, stadium, live field recording", 5, "sm-sfx", 52, "shot"),
+    "applause_1": ("football stadium crowd clapping and cheering in appreciation, live recording", 5, "sm-sfx", 53, "shot"),
+    "roar_1": ("explosive goal celebration, entire football stadium screaming with joy, horns and drums, live recording", 8, "sm-sfx", 54, "shot"),
+    "away_roar": ("a smaller group of away football fans cheering wildly in the distance in a large stadium, live recording", 6, "sm-sfx", 55, "shot"),
+    "clap": ("football fans in a stadium clapping rhythmically together, getting faster, live field recording", 20, "sm-sfx", 61, "loop"),
+    "chant_1": ("football supporters singing a melodic wordless ole ole stadium chant together, thousands of voices, live field recording", 40, "sm-sfx", 62, "loop"),
+    "chant_2": ("ultras in a football stadium with big drums and call and response shouting, live field recording", 40, "sm-sfx", 63, "loop"),
+    "hush": ("very quiet tense football stadium, hushed crowd murmuring nervously before a penalty kick, field recording", 20, "sm-sfx", 64, "loop"),
     "menu": ("energetic modern electronic sports broadcast theme, driving drums, uplifting synth, instrumental, 124 bpm", 60, "medium", 27, "loop"),
 }
 

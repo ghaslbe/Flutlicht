@@ -4,8 +4,17 @@ import MatchCore
 struct Snapshot {
     var score = [0, 0], clock = 0.0, dots: [(V2, Int, Bool)] = [], ball = V2(0, 0)
     var names = ["", ""], stamina = [1.0, 1.0], charge = [0.0, 0.0], human = [false, false]
+    var spot: (team: Int, stage: Penalty.Stage)?, off = [0, 0], cinema = false
     var stats = [TeamStats(), TeamStats()], scorers: [(team: Int, name: String, minute: Int)] = []
 }
+
+/// Laufende Überblendung.
+struct Curtain: Equatable {
+    let id: Int, kind: Wipe, a: V3, b: V3, text: String, start = Date()
+    static func == (l: Curtain, r: Curtain) -> Bool { l.id == r.id }
+}
+/// Bauchbinde unten links.
+struct Lower: Equatable { let title: String, sub: String, team: Int, card: Card? }
 
 enum Screen { case menu, playing, paused, finished }
 enum Mode: String, CaseIterable, Identifiable { case solo = "1 Spieler", duo = "2 Spieler", watch = "Zuschauen"; var id: String { rawValue } }
@@ -14,6 +23,8 @@ final class HUDModel: ObservableObject {
     @Published var screen = Screen.menu
     @Published var snap = Snapshot()
     @Published var banner: String?
+    @Published var curtain: Curtain?
+    @Published var lower: Lower?
     @Published var home = 0
     @Published var away = 1
     @Published var mode = Mode.solo
@@ -44,6 +55,75 @@ private let lime = Color(red: 0.8, green: 1, blue: 0.2)
 private func c(_ v: V3) -> Color { Color(red: v.x, green: v.y, blue: v.z) }
 private func ink(_ v: V3) -> Color { v.x * 0.3 + v.y * 0.6 + v.z * 0.1 > 0.55 ? .black : .white }
 
+private let cardYellow = Color(red: 1, green: 0.85, blue: 0), cardRed = Color(red: 0.93, green: 0.05, blue: 0.08)
+
+/// Überblendung in 0,95 s: deckt nach 0,3 s alles ab (dann schneidet die Kamera) und gibt das neue Bild wieder frei.
+struct CurtainView: View {
+    let c: Curtain
+    var body: some View {
+        TimelineView(.animation) { x in
+            Canvas { g, s in draw(&g, s, x.date.timeIntervalSince(c.start)) }
+        }.allowsHitTesting(false).ignoresSafeArea()
+    }
+
+    private func color(_ v: V3) -> Color { Color(red: v.x, green: v.y, blue: v.z) }
+    private func ease(_ v: Double) -> Double { let k = min(1, max(0, v)); return 1 - pow(1 - k, 3) }
+
+    private func draw(_ g: inout GraphicsContext, _ s: CGSize, _ t: Double) {
+        guard t < 1 else { return }
+        let into = ease(t / 0.28), out = ease((t - 0.56) / 0.36), dark = Color(red: 0.03, green: 0.05, blue: 0.1)
+        func label(_ k: String, _ size: CGFloat, _ col: Color, _ at: CGPoint) {
+            var q = g; q.opacity = min(1, max(0, (t - 0.12) * 8)) * (1 - out)
+            let z = 1.25 - 0.25 * ease((t - 0.12) / 0.4)
+            q.translateBy(x: at.x, y: at.y); q.scaleBy(x: z, y: z)
+            q.draw(Text(k).font(.system(size: size, weight: .black)).italic().foregroundColor(col), at: .zero)
+        }
+        let mid = CGPoint(x: s.width / 2, y: s.height / 2), diag = hypot(s.width, s.height)
+        switch c.kind {
+        case .corner:
+            // Viertelkreise wachsen aus der Ecke, wie die Linie an der Eckfahne
+            let cols = [color(c.a), color(c.b), dark, color(c.a)]
+            for (i, k) in cols.enumerated() {
+                let r = diag * 1.02 * ease((t - Double(i) * 0.035) / 0.24), hole = diag * 1.02 * ease((t - 0.54 - Double(3 - i) * 0.03) / 0.3)
+                guard r > hole else { continue }
+                var p = Path(ellipseIn: CGRect(x: -r, y: s.height - r, width: 2 * r, height: 2 * r))
+                if hole > 0 { p.addEllipse(in: CGRect(x: -hole, y: s.height - hole, width: 2 * hole, height: 2 * hole)) }
+                g.fill(p, with: .color(k), style: FillStyle(eoFill: true))
+            }
+            label(c.text, 150, ink(c.a), mid)
+        case .penalty:
+            // Blende schließt sich auf den Punkt und öffnet sich wieder
+            let r = diag * 0.52 * (t < 0.42 ? 1 - into : out)
+            var p = Path(CGRect(origin: .zero, size: s)); p.addEllipse(in: CGRect(x: mid.x - r, y: mid.y - r, width: 2 * r, height: 2 * r))
+            g.fill(p, with: .color(dark), style: FillStyle(eoFill: true))
+            for k in [0.0, 26] { let q = r + k; g.stroke(Path(ellipseIn: CGRect(x: mid.x - q, y: mid.y - q, width: 2 * q, height: 2 * q)), with: .color(k == 0 ? .white : color(c.a)), lineWidth: 10) }
+            if t > 0.2, r < 60 { g.fill(Path(ellipseIn: CGRect(x: mid.x - 22, y: mid.y - 22, width: 44, height: 44)), with: .color(.white)) }
+        case .card(let card):
+            // Riesige Karte wirbelt heran, bis sie das Bild füllt
+            let col = card == .yellow ? cardYellow : cardRed
+            func throwCard(_ col: Color, _ into: Double) {
+                var q = g; q.translateBy(x: mid.x, y: mid.y + s.height * (1 - into)); q.rotate(by: .degrees(200 * (1 - into) + 12)); let z = 0.12 + 1.5 * pow(into, 3) * diag / 700
+                q.scaleBy(x: z, y: z); q.opacity = 1 - out
+                q.fill(Path(roundedRect: CGRect(x: -350, y: -490, width: 700, height: 980), cornerRadius: 34), with: .color(col))
+            }
+            if card == .second { throwCard(cardYellow, ease(t / 0.2)); throwCard(cardRed, ease((t - 0.1) / 0.2)) } else { throwCard(col, into) }
+            label(c.text, 104, card == .yellow ? .black : .white, mid)
+        case .goal, .kickoff:
+            // Schräge Bahnen in Vereinsfarben schließen abwechselnd von oben und unten
+            let n = c.kind.isGoal ? 7 : 5, slant = s.height * 0.32, w = (s.width + slant) / Double(n)
+            for i in 0..<n {
+                let e = ease((t - Double(i) * 0.02) / 0.2), o = ease((t - 0.54 - Double(i) * 0.02) / 0.28), up = i % 2 == 0 ? -1.0 : 1.0
+                let y = s.height * 1.02 * up * (1 - e) - s.height * 1.02 * up * o, x = Double(i) * w - slant
+                var p = Path(); p.move(to: .init(x: x + slant - 1, y: y)); p.addLine(to: .init(x: x + slant + w + 1, y: y)); p.addLine(to: .init(x: x + w + 1, y: y + s.height)); p.addLine(to: .init(x: x - 1, y: y + s.height)); p.closeSubpath()
+                g.fill(p, with: .color([color(c.a), dark, color(c.b)][i % 3]))
+            }
+            if c.kind.isGoal { label(c.text, 170, .white, mid) }
+        }
+    }
+}
+
+private extension Wipe { var isGoal: Bool { if case .goal = self { return true }; return false } }
+
 struct HUDView: View {
     @ObservedObject var m: HUDModel
     var body: some View {
@@ -67,17 +147,46 @@ struct HUDView: View {
                     Spacer()
                 }.font(.system(size: 19, weight: .heavy))
                 Spacer()
-                HStack(alignment: .bottom) { plate(0); Spacer(); radar; Spacer(); plate(1) }
+                HStack(alignment: .bottom) { plate(0); Spacer(); radar.opacity(m.snap.cinema ? 0 : 1); Spacer(); plate(1) }.opacity(m.lower != nil || (m.snap.cinema && m.snap.spot?.stage != .aim) ? 0 : 1)
             }.padding(24)
             if let b = m.banner {
                 Text(b).font(.system(size: 64, weight: .black)).italic().padding(.horizontal, 44).padding(.vertical, 8)
                     .background(lime).foregroundStyle(.black).offset(y: -130).transition(.move(edge: .leading).combined(with: .opacity))
             }
-        }.animation(.easeOut(duration: 0.25), value: m.banner)
+            if let l = m.lower { lower(l).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(.leading, 60).padding(.bottom, 110).transition(.move(edge: .leading).combined(with: .opacity)) }
+            if let q = m.snap.spot { spotHint(q) }
+            if let c = m.curtain { CurtainView(c: c).id(c.id) }
+        }.animation(.easeOut(duration: 0.25), value: m.banner).animation(.easeOut(duration: 0.3), value: m.lower)
+    }
+
+    private func lower(_ l: Lower) -> some View {
+        HStack(spacing: 0) {
+            if let k = l.card {
+                ZStack {
+                    if k == .second { RoundedRectangle(cornerRadius: 4).fill(cardYellow).frame(width: 34, height: 48).rotationEffect(.degrees(-14)).offset(x: -8) }
+                    RoundedRectangle(cornerRadius: 4).fill(k == .yellow ? cardYellow : cardRed).frame(width: 34, height: 48).rotationEffect(.degrees(8)).offset(x: k == .second ? 8 : 0)
+                }.frame(width: 84, height: 76).background(.black.opacity(0.85))
+            } else { Text(m.teams[l.team].short).font(.system(size: 22, weight: .black)).frame(width: 84, height: 76).background(c(m.teams[l.team].shirt)).foregroundStyle(ink(m.teams[l.team].shirt)) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(l.title).font(.system(size: 28, weight: .black)); Text(l.sub).font(.system(size: 16, weight: .semibold)).opacity(0.8)
+            }.padding(.horizontal, 20).frame(minWidth: 280, minHeight: 76, maxHeight: 76, alignment: .leading).background(.black.opacity(0.72))
+        }.fixedSize()
+    }
+
+    /// Bedienhinweis beim Elfmeter für Schütze oder Torwart.
+    @ViewBuilder private func spotHint(_ q: (team: Int, stage: Penalty.Stage)) -> some View {
+        let ps = m.playStation, pad = m.pads > 0, shoot = pad ? (ps ? "○" : "B") : "K", stick = pad ? "Stick" : "Pfeile"
+        let t: String? = switch q.stage {
+        case .intro: m.snap.human.contains(true) ? "\(pad ? (ps ? "✕" : "A") : "J")  überspringen" : nil
+        case .aim: m.snap.human[q.team] ? "\(stick): zielen     \(shoot) halten und loslassen: schießen" : m.snap.human[1 - q.team] ? "\(stick) nach links oder rechts halten: Ecke wählen" : nil
+        default: nil
+        }
+        if let t { Text(t).font(.system(size: 19, weight: .bold)).padding(.horizontal, 22).padding(.vertical, 11).background(.black.opacity(0.72)).frame(maxHeight: .infinity, alignment: .top).padding(.top, 90) }
     }
 
     private func tag(_ t: Int) -> some View {
         Text(m.teams[t].short).frame(width: 64, height: 38).background(c(m.teams[t].shirt)).foregroundStyle(ink(m.teams[t].shirt))
+            .overlay(alignment: .bottom) { HStack(spacing: 3) { ForEach(0..<m.snap.off[t], id: \.self) { _ in RoundedRectangle(cornerRadius: 1.5).fill(cardRed).frame(width: 9, height: 13) } }.offset(y: 17) }
     }
 
     private func plate(_ t: Int) -> some View {
@@ -122,6 +231,7 @@ struct HUDView: View {
             row("Schüsse") { "\($0.shots)" }; row("Aufs Tor") { "\($0.onTarget)" }; row("Paraden") { "\($0.saves)" }
             row("Passquote") { $0.passes == 0 ? "–" : "\($0.completed * 100 / $0.passes) %" }
             row("Ecken") { "\($0.corners)" }; row("Fouls") { "\($0.fouls)" }
+            row("Gelb / Rot") { "\($0.yellows) / \($0.reds)" }
         }.padding(.bottom, 8)
     }
 

@@ -34,6 +34,15 @@ public final class Match {
     /// Vor der Ballannahme gedrückte Aktion, wird mit dem ersten Kontakt ausgeführt (Direktpass, Direktabnahme).
     enum Early { case pass(PassKind), shot(Double) }
     var early: [Early?] = [nil, nil]
+    var squad = [Array(0..<11), Array(11..<22)]     // Spieler, die noch auf dem Platz stehen
+    public internal(set) var penalty: Penalty?
+    /// Letzter Foulspieler und die Karte, die er gleich sieht.
+    public internal(set) var culprit: Int?, booked: Card?
+    /// Zeitlupe, während der Elfmeter fliegt.
+    public var slowMotion: Bool { penalty.map { $0.stage == .flight && $0.t < 0.5 } ?? false }
+    public var restartAge: Double { time - restartAt }
+    static let wipeLead = 0.38
+    var nextDanger = 0.0
     var ownerSince = 0.0, nextThink = 0.0, restartAt = 0.0
     var dribbleDir = V2(1, 0)
     var tick = 0
@@ -71,7 +80,15 @@ public final class Match {
     public func dir(_ t: Int) -> Double { (t == 0) == (half == 1) ? 1 : -1 }
     func goal(attackedBy t: Int) -> V2 { V2(dir(t) * Field.hx, 0) }
     func idx(_ t: Int, _ s: Int) -> Int { t * 11 + s }
-    func range(_ t: Int) -> Range<Int> { t * 11..<(t + 1) * 11 }
+    func range(_ t: Int) -> [Int] { squad[t] }
+    /// Spieler auf dieser Position oder, nach einem Platzverweis, der offensivste Ersatz.
+    func active(_ t: Int, _ s: Int, not: Int? = nil) -> Int {
+        let i = idx(t, s)
+        return !players[i].sentOff && i != not ? i : squad[t].last { $0 != not }!
+    }
+    /// Mensch drückt gerade neu Pass oder Schuss: überspringt Zwischenszenen.
+    var skipPressed: Bool { (0..<2).contains { t in inputs[t].map { ($0.pass && !prev[t].pass) || ($0.shoot && !prev[t].shoot) } ?? false } }
+    func wipe(_ t: Double, at: Double = wipeLead, _ w: Wipe, _ team: Int) { if t > at, t - Self.dt <= at { events.append(.wipe(w, team: team)) } }
     func isHuman(_ i: Int) -> Bool { inputs[players[i].team] != nil && controlled[players[i].team] == i }
     func nearestOpponent(_ i: Int) -> Double { range(1 - players[i].team).map { len(players[$0].pos - players[i].pos) }.min()! }
     func inBox(_ p: V2, of t: Int) -> Bool { p.x * -dir(t) > Field.hx - Field.boxDepth && abs(p.x) <= Field.hx && abs(p.y) < Field.boxHalf }
@@ -107,23 +124,40 @@ public final class Match {
         switch phase {
         case .play:
             clock += dt * 2700 / halfSeconds
-            if let o = ball.owner { stats[players[o].team].possession += dt }
+            if let o = ball.owner {
+                let t = players[o].team
+                stats[t].possession += dt
+                if time > nextDanger, len(goal(attackedBy: t) - ball.pos.flat) < 24 { nextDanger = time + 7; events.append(.danger(t)) }
+            }
             handleInputs(); thinkOwner(); keepers(); aiTackles()
             movePlayers(); moveBall(); contacts()
             if case .play = phase { bounds() }
             if case .play = phase { checkHalfEnd() }
         case .dead(let t, let r):
             movePlayers(); moveBall()
-            if t <= 0 { setUp(r) } else { phase = .dead(t - dt, r) }
+            if let c = booked { wipe(t, .card(c), 1 - r.team) }
+            else if r.kind == .corner { wipe(t, .corner, r.team) } else if r.kind == .penalty { wipe(t, .penalty, r.team) }
+            if t > 0 { phase = .dead(t - dt, r) } else if let c = booked, let i = culprit { book(i, c, r) } else { setUp(r) }
+        case .booking(let t, let i, let c, let r):
+            let left = t > Self.wipeLead + 0.05 && t < 4 && skipPressed ? Self.wipeLead + 0.01 : t
+            wipe(left, r.kind == .penalty ? .penalty : .kickoff, r.team)
+            if left > 0 { phase = .booking(left - dt, player: i, card: c, r) } else {
+                if c != .yellow { sendOff(i) }
+                booked = nil; setUp(r)
+            }
+        case .restart(let r) where r.kind == .penalty:
+            penaltyStep(r)
         case .restart(let r):
             handleInputs(); movePlayers()
             players[r.taker].pos = takerPos(r); players[r.taker].vel = V2(0, 0)
             ball.vel = V3(0, 0, 0)
             ball.pos = V3(r.spot.x, r.kind == .throwIn ? 2.15 : Field.ballR, r.spot.y)
-            let wait = inputs[r.team] == nil ? 1.5 : 8.0
+            let wait = inputs[r.team] == nil ? (r.kind == .corner ? 3.0 : 1.5) : 8.0
             if case .restart = phase, time - restartAt > wait { aiRestart(r) }
-        case .goal(let t, let team, let scorer):
+        case .goal(let shown, let team, let scorer):
             movePlayers(); moveBall()
+            let t = shown < 3.6 && shown > Self.wipeLead + 0.05 && skipPressed ? Self.wipeLead + 0.01 : shown
+            wipe(t, at: 4.6 + Self.wipeLead, .goal, team); wipe(t, .kickoff, 1 - team)
             if t <= 0 { setUp(Restart(kind: .kickoff, team: 1 - team, spot: V2(0, 0))) }
             else { phase = .goal(t - dt, team: team, scorer: scorer) }
         case .halftime(let t):
@@ -136,6 +170,7 @@ public final class Match {
         case .fulltime:
             movePlayers(); moveBall()
         }
+        if penalty?.stage == .flight { penalty!.t += dt; if penalty!.t > 1.5 { penalty = nil } }
         for t in 0..<2 { if let i = inputs[t] { prev[t] = i } }
     }
 
@@ -167,8 +202,9 @@ public final class Match {
         let d = dir(r.team)
         ball = Ball(); ball.pos = V3(r.spot.x, Field.ballR, r.spot.y)
         intended = nil; passFrom = nil; shotLive = false; threatSince = [nil, nil]
+        penalty = nil; culprit = nil
         predict(); positionPlayers()
-        for i in players.indices {
+        for i in players.indices where !players[i].sentOff {
             players[i].pose = .none; players[i].vel = V2(0, 0); players[i].touchBlock = 0
             let t = players[i].team, s = players[i].slot
             var p = players[i].target
@@ -181,14 +217,16 @@ public final class Match {
                 if t == r.team, s >= 5 || s == 2 || s == 3 { p = V2(gx - d * rng.range(5, 15), rng.range(-9, 9)) }
                 else if t != r.team, s != 9 { p = V2(gx - d * rng.range(2, 12), rng.range(-9, 9)) }
             case .penalty where s != 0:
-                p = V2(d * (Field.hx - rng.range(18, 23)), Self.slots[s].y * 24)
+                // Außerhalb des Strafraums, der Blick des Schützen aufs Tor bleibt frei.
+                let z = Self.slots[s].y * 24
+                p = V2(d * (Field.hx - rng.range(17.5, 20)), abs(z) < 9 ? (t == r.team ? -1 : 1) * rng.range(9, 13) : z)
             default: break
             }
             if s == 0 { p = V2(-dir(t) * (Field.hx - (r.kind == .penalty ? 0.3 : 2)), 0) }
             players[i].pos = p
         }
         if r.kind == .goalKick { r.taker = idx(r.team, 0) }
-        else if r.kind == .kickoff || r.kind == .penalty { r.taker = idx(r.team, 9) }
+        else if r.kind == .kickoff || r.kind == .penalty { r.taker = active(r.team, 9) }
         else { r.taker = range(r.team).dropFirst().min { len(players[$0].pos - r.spot) < len(players[$1].pos - r.spot) }! }
         let gap = r.kind == .throwIn ? 3.0 : 9.3
         for i in range(1 - r.team) where !players[i].isKeeper {
@@ -196,7 +234,7 @@ public final class Match {
             if len(v) < gap { players[i].pos = r.spot + (len(v) < 0.1 ? V2(-d, 0) : norm(v)) * gap }
             if r.kind == .kickoff { players[i].pos.x = dir(1 - r.team) * min(players[i].pos.x * dir(1 - r.team), -0.5) }
         }
-        if r.kind == .kickoff { players[idx(r.team, 5)].pos = V2(-d * 7, -6 * d) }
+        if r.kind == .kickoff { players[active(r.team, 5, not: r.taker)].pos = V2(-d * 7, -6 * d) }
         let look: V2
         switch r.kind {
         case .throwIn: look = V2(0, r.spot.y > 0 ? -1 : 1)
@@ -204,7 +242,7 @@ public final class Match {
         case .kickoff: look = V2(-d, 0)
         default: look = norm(goal(attackedBy: r.team) - r.spot)
         }
-        for i in players.indices { players[i].facing = norm(r.spot - players[i].pos); players[i].target = players[i].pos }
+        for i in players.indices where !players[i].sentOff { players[i].facing = norm(r.spot - players[i].pos); players[i].target = players[i].pos }
         players[r.taker].facing = look
         players[r.taker].pos = takerPos(r)
         ball.owner = r.taker; lastTouch = r.team; ownerSince = time
@@ -212,6 +250,11 @@ public final class Match {
         controlled[1 - r.team] = bestDefender(1 - r.team)
         charging = [false, false]; charge = [0, 0]
         restartAt = time
+        if r.kind == .penalty {
+            penalty = Penalty(taker: r.taker, team: r.team)
+            penalty!.wait = rng.range(1.2, 2.6)
+            players[r.taker].pos = r.spot + Self.runUp(d); players[r.taker].facing = norm(r.spot - players[r.taker].pos)
+        }
         phase = .restart(r)
         events.append(.cut)
         if r.kind == .kickoff || r.kind == .penalty || r.kind == .freeKick { events.append(.whistle(1)) }
@@ -221,8 +264,8 @@ public final class Match {
         let i = r.taker, d = dir(r.team)
         let mates = range(r.team).filter { $0 != i && !players[$0].isKeeper }
         switch r.kind {
-        case .penalty: shoot(i, power: rng.range(0.35, 0.7), aim: rng.next() < 0.5 ? -0.8 : 0.8)
-        case .kickoff: pass(i, to: idx(r.team, 5), kind: .ground)
+        case .penalty: break          // eigener Ablauf, siehe penaltyStep
+        case .kickoff: pass(i, to: active(r.team, 5, not: i), kind: .ground)
         case .corner:
             let c = mates.filter { inBox(players[$0].pos, of: 1 - r.team) }
             if let m = c.max(by: { nearestOpponent($0) < nearestOpponent($1) }) { pass(i, to: m, kind: .lob) } else { shoot(i, power: 0.4, aim: 0) }
@@ -393,7 +436,7 @@ public final class Match {
         let side = V2(-norm(v).y, norm(v).x) * (-0.5 * curve * h * T)
         release(i, V3(norm(v).x * h + side.x, up, norm(v).y * h + side.y), curve: curve)
         intended = nil; passFrom = nil; shotLive = true; shotDist = dist
-        stats[t].shots += 1
+        stats[t].shots += 1; events.append(.shot(t))
         let endZ = from.y + v.y, endY = height
         if abs(endZ) < Field.goalHalf && endY < Field.goalHeight { stats[t].onTarget += 1 }
     }
@@ -415,13 +458,115 @@ public final class Match {
 
     func stun(_ i: Int) { players[i].pose = .stunned; players[i].poseTime = 0; players[i].touchBlock = 0.6; players[i].vel *= 0.3 }
 
-    func foul(by i: Int, at p: V2) {
+    func foul(by i: Int, at p: V2, slide: Bool, behind: Bool) {
         let t = players[i].team
         stats[t].fouls += 1
         let pen = inBox(p, of: t)
         let spot = pen ? V2(-dir(t) * (Field.hx - 11), 0) : V2(clamp(p.x, -51, 51), clamp(p.y, -33, 33))
         events.append(.whistle(1))
+        // Karte: Grätschen und Fouls von hinten werden strenger bestraft, Menschen etwas milder.
+        let strict = ((slide ? 0.6 : behind ? 0.45 : 0.25) + (pen ? 0.15 : 0)) * (inputs[t] != nil ? 0.75 : 1)
+        culprit = i; booked = nil
+        if slide && behind && rng.next() < 0.3 || behind && abs(p.x + dir(t) * Field.hx) < 25 && rng.next() < 0.1 { booked = .red } else if rng.next() < strict { booked = players[i].yellow ? .second : .yellow }
+        if booked != nil, booked != .yellow, players[i].isKeeper || squad[t].count <= 8 { booked = players[i].yellow ? nil : .yellow }
         stop(Restart(kind: pen ? .penalty : .freeKick, team: 1 - t, spot: spot), after: 1.5, message: pen ? "ELFMETER" : "FREISTOSS")
+    }
+
+    /// Schiedsrichter zeigt die Karte: Sünder stellt sich quer zur Kamera, die anderen machen Platz.
+    func book(_ i: Int, _ c: Card, _ r: Restart) {
+        let t = players[i].team
+        if c == .yellow { stats[t].yellows += 1; players[i].yellow = true } else { stats[t].reds += 1 }
+        players[i].pos = V2(clamp(players[i].pos.x, -46, 46), clamp(players[i].pos.y, -30, 28))
+        let q = players[i].pos, f = V2(q.x > 0 ? -1 : 1, 0)
+        for k in players.indices where !players[k].sentOff {
+            players[k].pose = .none; players[k].vel = V2(0, 0)
+            if k != i, abs(players[k].pos.x - q.x - f.x * 0.8) < 3.5, players[k].pos.y > q.y - 2.5, players[k].pos.y < q.y + 8 { players[k].pos.y = q.y - rng.range(3, 6) }
+            players[k].target = players[k].pos
+            if k != i { players[k].facing = norm(q - players[k].pos) }
+        }
+        players[i].facing = f
+        events += [.cut, .card(i, c)]
+        phase = .booking(4.6, player: i, card: c, r)
+    }
+
+    func sendOff(_ i: Int) {
+        players[i].sentOff = true; players[i].pos = V2(0, -70); players[i].vel = V2(0, 0); players[i].target = players[i].pos
+        squad[players[i].team].removeAll { $0 == i }
+    }
+
+    // MARK: Elfmeter
+
+    static func runUp(_ d: Double) -> V2 { V2(-d * 3.4, -d * 1.3) }
+
+    func penaltyStep(_ r: Restart) {
+        guard var q = penalty else { return }
+        let i = r.taker, d = dir(r.team), start = r.spot + Self.runUp(d), t = r.team
+        movePlayers()
+        q.t += Self.dt
+        ball.vel = V3(0, 0, 0); ball.pos = V3(r.spot.x, Field.ballR, r.spot.y)
+        var at = start, vel = V2(0, 0)
+        func go(_ s: Penalty.Stage) { q.stage = s; q.t = 0 }
+        switch q.stage {
+        case .intro:
+            if q.t > 4.4 || (q.t > 0.4 && skipPressed) { go(.aim) }
+        case .aim:
+            if q.t.truncatingRemainder(dividingBy: 0.85) < Self.dt { events.append(.heartbeat) }
+            if let n = inputs[t] {
+                // Kamera steht hinter dem Schützen: rechts am Stick ist rechts im Bild.
+                q.aim.x = clamp(q.aim.x + n.move.x * d * 4.4 * Self.dt, -4.2, 4.2)
+                q.aim.y = clamp(q.aim.y - n.move.y * 2.4 * Self.dt, 0.2, 2.9)
+                if n.shoot && !prev[t].shoot { q.armed = true }
+                if q.armed, n.shoot { q.power = min(1, q.power + Self.dt / 0.95) } else if q.armed { go(.run) }
+                if q.t > 7, q.stage == .aim { q.power = max(q.power, 0.4); go(.run) }
+                charge[t] = q.power
+            } else if q.t > q.wait {
+                q.aim = V2((rng.next() < 0.5 ? -1 : 1) * rng.range(1.7, 3.2), rng.range(0.3, 1.9)); q.power = rng.range(0.4, 0.92); go(.run)
+            }
+        case .run:
+            let T = 0.62, k = min(1, q.t / T), end = r.spot + norm(Self.runUp(d)) * 0.55
+            at = start + (end - start) * k; vel = (end - start) / T
+            if q.t >= T { players[i].pos = at; penalty = q; penaltyShot(r); return }
+        case .flight: break
+        }
+        players[i].pos = at; players[i].vel = vel; players[i].facing = norm(r.spot - at)
+        penalty = q
+    }
+
+    func penaltyShot(_ r: Restart) {
+        guard var q = penalty else { return }
+        let i = r.taker, t = r.team, p = players[i], d = dir(t), k = idx(1 - t, 0), from = ball.pos.flat
+        // Volle Kraft ist riskant: Ab etwa 75 % streut der Ball deutlich und steigt.
+        let err = ((1.05 - p.shooting) * 0.5 + 1.6 * pow(max(0, q.power - 0.6), 1.5)) * (inputs[t] != nil ? 0.8 : ease(t, [1.6, 1.3, 1], [1, 1, 1]))
+        let z = q.aim.x + rng.gauss() * err, y = max(0.15, q.aim.y + rng.gauss() * err * 0.5 + max(0, q.power - 0.85) * 5 * rng.next())
+        let v = V2(goal(attackedBy: t).x, z) - from, speed = 15.5 + 14 * q.power, T = len(v) / speed
+        let (h, up) = launch(len(v), flight: T, rise: y - Field.ballR)
+        // Torwart entscheidet sich im Moment des Schusses für eine Ecke.
+        let side = z > 0 ? 1.0 : -1.0
+        var guess = 0.0
+        if let n = inputs[1 - t] { let m = n.move.x * d; guess = abs(m) > 0.3 ? (m > 0 ? 1 : -1) : 0 }
+        else { let c = ease(1 - t, [0.3, 0.38, 0.45], [0.42, 0.42, 0.42]), x = rng.next(); guess = x < c ? side : x < 0.85 ? -side : 0 }
+        release(i, V3(norm(v).x * h, up, norm(v).y * h))
+        players[i].kickPower = max(0.6, players[i].kickPower)
+        if guess != 0 {
+            players[k].pose = .dive; players[k].poseTime = 0; players[k].facing = V2(-d, 0)
+            players[k].diveDir = V2(0, guess); players[k].diveHeight = guess == side ? clamp(y, 0.3, 2.2) : rng.range(0.4, 1.4)
+            let s = guess == side ? clamp((abs(z) - 0.7) / T, 1.2, 3.4) : 2.8
+            players[k].vel = V2(0, guess * s)
+        }
+        intended = nil; passFrom = nil; shotLive = true; shotDist = 20
+        charge[t] = 0; charging[t] = false
+        stats[t].shots += 1; events.append(.shot(t))
+        if abs(z) < Field.goalHalf && y < Field.goalHeight { stats[t].onTarget += 1 }
+        q.stage = .flight; q.t = 0; penalty = q
+    }
+
+    /// Für Bildtests und Statistik: Standard oder Karte sofort herbeiführen.
+    public func provoke(_ kind: RestartKind, team: Int, card: Card? = nil) {
+        let d = dir(team)
+        let spot = kind == .penalty ? V2(d * (Field.hx - 11), 0) : kind == .corner ? V2(d * (Field.hx - 0.3), Field.hz - 0.3) : ball.pos.flat
+        culprit = card == nil ? nil : range(1 - team).dropFirst().min { len(players[$0].pos - spot) < len(players[$1].pos - spot) }
+        booked = card
+        stop(Restart(kind: kind, team: team, spot: spot), after: 0.6)
     }
 
     func duels() {
@@ -441,7 +586,7 @@ public final class Match {
                     stun(o)
                     lastTouch = p.team
                     if rng.next() < 0.6 { gain(i) } else { loose(p.facing * rng.range(3, 7) + V2(rng.gauss(), rng.gauss()) * 1.5) }
-                } else if behind && rng.next() < 0.18 { foul(by: i, at: b) }
+                } else if rng.next() < (behind ? 0.62 : 0.24) { stun(o); foul(by: i, at: b, slide: false, behind: behind) }
                 else { stun(i) }
                 return
             }
@@ -451,7 +596,8 @@ public final class Match {
                     lastTouch = p.team; stun(o)
                     loose(p.facing * rng.range(6, 11)); return
                 } else if len(players[o].pos - p.pos) < 0.65 {
-                    players[i].slideHit = true; stun(o); foul(by: i, at: players[o].pos); return
+                    let behind = dot(norm(p.pos - players[o].pos), players[o].facing) < -0.3
+                    players[i].slideHit = true; stun(o); foul(by: i, at: players[o].pos, slide: true, behind: behind); return
                 }
             }
         }
@@ -476,7 +622,7 @@ public final class Match {
 
     func movePlayers() {
         let dt = Self.dt
-        for i in players.indices {
+        for i in players.indices where !players[i].sentOff {
             var p = players[i]
             let t = p.team
             var want = V2(0, 0), sprint = p.sprint
@@ -637,7 +783,7 @@ public final class Match {
     func contacts() {
         if ball.owner != nil { duels(); return }
         let b = ball.pos, bv = ball.vel
-        let order = players.indices.filter { players[$0].touchBlock <= 0 && len(players[$0].pos - b.flat) < 1.7 }
+        let order = players.indices.filter { !players[$0].sentOff && players[$0].touchBlock <= 0 && len(players[$0].pos - b.flat) < 1.7 }
             .sorted { len(players[$0].pos - b.flat) < len(players[$1].pos - b.flat) }
         for i in order {
             let p = players[i], d = len(p.pos - b.flat)
@@ -677,7 +823,7 @@ public final class Match {
             let s = rng.range(12, 18), T = len(aim) / s
             release(i, V3(norm(aim).x * s, (rng.range(0.3, 2.3) + abs(rng.gauss()) * 0.4 - h) / T + Self.g * T / 2, norm(aim).y * s))
             players[i].kickTime = 10; shotLive = true; shotDist = 20; intended = nil; passFrom = nil
-            stats[t].shots += 1
+            stats[t].shots += 1; events.append(.shot(t))
         } else if len(g - from) > 75 {
             release(i, V3(dir(t) * rng.range(8, 13), rng.range(4, 7), rng.range(-7, 7)))
             players[i].kickTime = 10; intended = nil; passFrom = nil; shotLive = false

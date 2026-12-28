@@ -88,6 +88,7 @@ public struct Player {
     var touchBlock = 0.0                 // so lange darf er den Ball nicht annehmen
     var runUntil = 0.0, nextTackle = 0.0
     var slideHit = false
+    public internal(set) var yellow = false, sentOff = false
     public var isKeeper: Bool { slot == 0 }
     var busy: Bool { pose != .none }
 
@@ -106,7 +107,23 @@ public struct Ball {
 public enum RestartKind { case kickoff, throwIn, corner, goalKick, freeKick, penalty }
 public struct Restart { public let kind: RestartKind, team: Int, spot: V2; public var taker = 0 }
 
+public enum Card { case yellow, second, red }
+
+/// Ablauf eines Elfmeters: Vorspann, Zielen, Anlauf, Flug.
+public struct Penalty {
+    public enum Stage { case intro, aim, run, flight }
+    public let taker: Int, team: Int
+    public var stage = Stage.intro, t = 0.0
+    public var aim = V2(0, 0.9)          // Ziel in der Torebene: Querachse, Höhe
+    public var power = 0.0
+    var wait = 0.0, armed = false
+}
+
+public enum Wipe { case corner, penalty, goal, card(Card), kickoff }
+
 public enum Phase {
+    /// Karte wird gezeigt; danach folgt der Standard.
+    case booking(Double, player: Int, card: Card, Restart)
     case play
     case dead(Double, Restart)
     case restart(Restart)
@@ -121,10 +138,13 @@ public enum MatchEvent {
     case badPass(Int)            // Fehlpass dieses Spielers
     case control(Int)        // Spieler hat den Ball angenommen
     case message(String)
+    case card(Int, Card), heartbeat
+    case shot(Int), danger(Int)  // Team schießt; Team kommt gefährlich vors Tor
+    case wipe(Wipe, team: Int)   // Überblendung, deckt 0,38 s später den Schnitt ab
 }
 
 public struct TeamStats {
-    public var shots = 0, onTarget = 0, passes = 0, completed = 0, fouls = 0, corners = 0, saves = 0
+    public var shots = 0, onTarget = 0, passes = 0, completed = 0, fouls = 0, yellows = 0, reds = 0, corners = 0, saves = 0
     public var possession = 0.0
     public init() {}
 }

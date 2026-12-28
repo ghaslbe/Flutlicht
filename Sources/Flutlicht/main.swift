@@ -13,7 +13,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
     private var last: TimeInterval?, bank = 0.0, frame = 0, running = true
     private var demo = true
     private var pads: [PadInput?] = [nil, nil]
-    private var bannerID = 0
+    private var bannerID = 0, curtainID = 0
     private(set) var fps = 0.0
 
     init(silent: Bool) {
@@ -32,7 +32,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         if CommandLine.arguments.contains("--shot") { print(String(format: "Szene aufgebaut in %.2f s", Date().timeIntervalSince(t0))) }
         lock.lock(); match = m; renderer = r; demo = d; running = true; last = nil; bank = 0; lock.unlock()
         view.scene = r.scene; view.pointOfView = r.camera
-        hud.teams = m.teams; hud.banner = nil
+        hud.teams = m.teams; hud.banner = nil; hud.curtain = nil; hud.lower = nil
     }
 
     func menu() {
@@ -74,6 +74,7 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         default: break
         }
          renderer.cut(); lock.unlock() }
+    func provoke(_ k: RestartKind, _ c: Card?) { lock.lock(); match.provoke(k, team: 0, card: c); lock.unlock() }
     func toggleMute() { sound?.toggleMute() }
 
     /// Eingaben werden im Main-Thread gelesen (60 Hz) und hier übergeben.
@@ -114,6 +115,8 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         case .post: s = (0.8, 0.25)
         case .tackle: s = (0.5, 0.12)
         case .kick(let v) where v > 0.62: s = (0.45, 0.1)
+        case .heartbeat: s = (0.35, 0.08)
+        case .card: s = (0.6, 0.3)
         default: return
         }
         DispatchQueue.main.async { if self.hud.mode != .watch { for n in InputHub.controllers.indices.prefix(2) { self.input.rumble(n, s.0, s.1) } } }
@@ -135,16 +138,16 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         if dt > 0 { fps += (1 / dt - fps) * 0.05 }
         if running {
             for t in 0..<2 where match.inputs[t] != nil { match.inputs[t] = pads[t] ?? PadInput() }
-            bank += dt
+            bank += dt * (match.slowMotion ? 0.32 : 1)
             while bank >= Match.dt { match.step(); bank -= Match.dt }
         }
         let events = match.events; match.events.removeAll()
         for e in events { handle(e) }
         SCNTransaction.begin(); SCNTransaction.animationDuration = 0
-        renderer.update(match, lead: running ? bank : 0, dt: running ? dt : 0, orbit: demo)
+        renderer.update(match, lead: running ? bank : 0, dt: running ? dt * (match.slowMotion ? 0.32 : 1) : 0, orbit: demo)
         SCNTransaction.commit()
         frame += 1
-        if frame % 2 == 0 { sound?.ambience(menu: demo, heat: abs(match.ball.pos.x) > 34 ? 0.8 : 0.2) }
+        if frame % 2 == 0 { sound?.ambience(menu: demo, match) }
         if frame % 5 == 0 { publish(match) }
         if case .fulltime = match.phase, running {
             running = false
@@ -161,9 +164,41 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         if demo { return }
         sound?.handle(e, match); rumble(e)
         switch e {
-        case .goal(let t): banner("TOR  \(match.teams[t].short)", 3)
-        case .message(let s): banner(s, 1.6)
+        case .goal(let t):
+            banner("TOR  \(match.teams[t].short)", 1.3)
+            if let g = match.scorers.last {
+                let n = match.scorers.filter { $0.team == t && $0.name == g.name }.count
+                lower(.init(title: g.name, sub: "\(g.minute). Minute" + (n > 1 ? "  ·  \(n). Tor heute" : "  ·  \(match.teams[t].name)"), team: t, card: nil), after: 2, for: 3.4)
+            }
+        case .message(let s): if s != "ECKE" { banner(s, 1.0) }
+        case .card(let i, let c):
+            let p = match.players[i]
+            lower(.init(title: "\(p.number)  \(p.name)", sub: c == .yellow ? "Gelbe Karte" : c == .second ? "Gelb-Rote Karte" : "Rote Karte", team: p.team, card: c), after: 0.9, for: 3)
+        case .wipe(let k, let t):
+            var a = match.teams[t].shirt, b = match.teams[t].accent, text = ""
+            switch k {
+            case .corner: text = "ECKE"
+            case .goal: text = match.scorers.last.map { $0.name.replacingOccurrences(of: " (ET)", with: "").uppercased() } ?? "TOR"
+            case .card(let c): text = c == .yellow ? "GELB" : c == .second ? "GELB-ROT" : "ROT"
+            case .kickoff: if len2(a - b) < 0.05 { b = V3(0.9, 0.9, 0.9) }
+            case .penalty: if a.sum() < 0.6 { a = b }
+            }
+            DispatchQueue.main.async {
+                self.curtainID += 1; let id = self.curtainID
+                self.hud.lower = nil; self.hud.curtain = .init(id: id, kind: k, a: a, b: b, text: text)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { if self.curtainID == id { self.hud.curtain = nil } }
+            }
         default: break
+        }
+    }
+
+    private func len2(_ v: V3) -> Double { v.x * v.x + v.y * v.y + v.z * v.z }
+
+    private func lower(_ l: Lower, after: Double, for t: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            guard self.hud.screen == .playing else { return }
+            self.hud.lower = l
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { if self.hud.lower == l { self.hud.lower = nil } }
         }
     }
 
@@ -179,7 +214,10 @@ final class Game: NSObject, SCNSceneRendererDelegate {
         var s = Snapshot()
         s.score = m.score; s.clock = m.clock; s.ball = m.ball.pos.flat; s.stats = m.stats; s.scorers = m.scorers; s.charge = m.charge
         s.human = m.inputs.map { $0 != nil }
-        for (i, p) in m.players.enumerated() { s.dots.append((p.pos, p.team, m.inputs[p.team] != nil && m.controlled[p.team] == i)) }
+        s.cinema = renderer.cinema
+        s.spot = m.penalty.map { ($0.team, $0.stage) }
+        for t in 0..<2 { s.off[t] = m.players.filter { $0.team == t && $0.sentOff }.count }
+        for (i, p) in m.players.enumerated() where !p.sentOff { s.dots.append((p.pos, p.team, m.inputs[p.team] != nil && m.controlled[p.team] == i)) }
         for t in 0..<2 {
             // Computerteam: Spieler, der dem Ball am nächsten ist
             let i = s.human[t] ? m.controlled[t] ?? t * 11 : (t * 11..<t * 11 + 11).min { len(m.players[$0].pos - s.ball) < len(m.players[$1].pos - s.ball) }!
@@ -235,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let shot {
             if arg("--scene") != "menu" {
-                if arg("--scene") != "solo" { game.hud.mode = .watch }
+                if arg("--scene") != "solo", !args.contains("--human") { game.hud.mode = .watch }
                 var seed = UInt64(arg("--seed") ?? "3")!
                 game.start(seed: seed)
                 let what = arg("--scene")
@@ -247,19 +285,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "slide": return m.players.contains { $0.pose == .slide }
                     case "header": return m.players.contains { $0.headTime < 0.05 }
                     case "shot": return m.players.contains { $0.kickTime < 0.05 && $0.kickPower > 0.75 && !$0.isKeeper }
-                    case "corner": if case .restart(let r) = m.phase { return r.kind == .corner }; return false
                     case "throw": if case .restart(let r) = m.phase { return r.kind == .throwIn && r.spot.y > 0 }; return false
                     case "end": if case .fulltime = m.phase { return true }; return false
                     default: return false
                     }
-                }), ["goal", "dive", "slide", "header", "shot", "corner", "throw"].contains(what), seed < 40 { seed += 1; game.start(seed: seed) }
+                }), ["goal", "dive", "slide", "header", "shot", "throw"].contains(what), seed < 40 { seed += 1; game.start(seed: seed) }
+            }
+            switch arg("--scene") {          // seltene Szenen direkt herbeiführen
+            case "corner": game.provoke(.corner, nil)
+            case "penalty": game.provoke(.penalty, nil)
+            case "card": game.provoke(.freeKick, .yellow)
+            case "second": game.provoke(.freeKick, .second)
+            case "red": game.provoke(.penalty, .red)
+            default: break
             }
             if args.contains("--closeup") { game.closeup(arg("--scene") ?? "") }
             let wait = Double(arg("--wait") ?? "0.8")!, frames = Int(arg("--frames") ?? "0")!, step = Double(arg("--step") ?? "0.08")!
             // Bildfolge für Bewegungen: --frames 8 speichert vorab 8 Bilder im Abstand von --step Sekunden (0,08)
             for i in 0..<frames {
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(i) * step) {
-                    let img = self.game.view.snapshot()
+                    let img = self.compose()
                     try? NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .jpeg, properties: [:])!.write(to: URL(fileURLWithPath: shot.replacingOccurrences(of: ".png", with: String(format: "_%02d.jpg", i))))
                 }
             }
@@ -267,12 +312,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 3D-Bild und HUD zusammen als PNG speichern und beenden.
-    private func capture(_ path: String) {
+    private func compose() -> NSImage {
         let img = game.view.snapshot(), b = overlay.bounds
-        func save(_ i: NSImage, _ p: String) {
-            try? NSBitmapImageRep(data: i.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: p))
-        }
         // Eigenes Bitmap mit Alphakanal: das Standard-Bitmap wäre deckend und würde das 3D-Bild verdecken.
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(b.width), pixelsHigh: Int(b.height), bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -280,6 +321,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.cacheDisplay(in: b, to: rep)
         let out = NSImage(size: b.size)
         out.lockFocus(); img.draw(in: b); rep.draw(in: b, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil); out.unlockFocus()
+        return out
+    }
+
+    /// 3D-Bild und HUD zusammen als PNG speichern und beenden.
+    private func capture(_ path: String) {
+        let img = game.view.snapshot(), out = compose()
+        func save(_ i: NSImage, _ p: String) {
+            try? NSBitmapImageRep(data: i.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: p))
+        }
         save(out, path); save(img, path.replacingOccurrences(of: ".png", with: "_3d.png"))
         print(String(format: "Bild gespeichert, %.0f fps", game.fps))
         for c in InputHub.controllers {

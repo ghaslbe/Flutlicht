@@ -27,6 +27,13 @@ extension Match {
     /// Setzt `target`/`sprint` für alle, die nicht gerade am Ball sind.
     func positionPlayers() {
         if case .goal(_, let team, let scorer) = phase { celebrate(team, scorer); return }
+        if case .booking = phase { return }
+        if let q = penalty, q.stage != .flight { return }        // niemand läuft vor dem Schuss los
+        if case .restart(let r) = phase, r.kind == .corner {
+            // Gedränge vor der Ecke: kleine Schritte, aber alle bleiben im Strafraum.
+            if tick % 60 == 0 { for i in players.indices where !players[i].isKeeper && i != r.taker && rng.next() < 0.5 { players[i].target = players[i].pos + V2(rng.range(-1, 1), rng.range(-1.2, 1.2)) } }
+            return
+        }
         let b = ball.pos.flat
         let holder = ball.owner.map { players[$0].team } ?? intended.map { players[$0].team } ?? lastTouch
         for t in 0..<2 {
@@ -144,7 +151,7 @@ extension Match {
         if p.isKeeper {
             guard time - ownerSince > 1.4 else { return }
             if let (m, k, s) = bestPass(i), s > -0.2 { pass(i, to: m, kind: k) }
-            else { pass(i, to: idx(t, [8, 9, 10][Int(rng.next() * 2.99)]), kind: .lob) }
+            else { pass(i, to: active(t, [8, 9, 10][Int(rng.next() * 2.99)]), kind: .lob) }
             return
         }
         let dist = len(g - p.pos), space = nearestOpponent(i)
@@ -228,7 +235,7 @@ extension Match {
         for i in range(t) where !isHuman(i) && !players[i].busy {
             let d = len(ball.pos.flat - players[i].pos)
             if d < 1.15, rng.next() < rate * Self.dt { startTackle(i) }
-            else if d > 1.4, d < 2.4, !inBox(players[i].pos, of: t), rng.next() < 0.10 * Self.dt { startSlide(i, norm(ball.pos.flat + players[o].vel * 0.25 - players[i].pos)) }
+            else if d > 1.4, d < 2.4, !inBox(players[i].pos, of: t), rng.next() < 0.3 * Self.dt { startSlide(i, norm(ball.pos.flat + players[o].vel * 0.25 - players[i].pos)) }
         }
     }
 }

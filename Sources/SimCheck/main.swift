@@ -45,6 +45,7 @@ func play(_ k: Int, difficulty: Int, fuzz: Bool) -> Report {
             case .sitter: r.sum["Großchance vergeben", default: 0] += 1
             case .wild: r.sum["Weit daneben", default: 0] += 1
             case .post: r.sum["Pfosten", default: 0] += 1
+            case .card(_, let c): r.sum["Karte \(c)", default: 0] += 1
             case .message(let s): r.sum[s, default: 0] += 1
             default: break
             }
@@ -53,7 +54,7 @@ func play(_ k: Int, difficulty: Int, fuzz: Bool) -> Report {
         if case .play = m.phase { playSteps += 1 }
         idle = len(m.ball.pos - last) < 1e-4 ? idle + 1 : 0
         last = m.ball.pos
-        if idle == 120 * 12 { r.failures.append("Partie \(k): Ball steht 12 s still, Phase \(m.phase)") }
+        if idle == 120 * 20 { r.failures.append("Partie \(k): Ball steht 20 s still, Phase \(m.phase)") }
         if !m.ball.pos.x.isFinite || m.players.contains(where: { !$0.pos.x.isFinite }) { r.failures.append("Partie \(k): NaN"); break }
         if steps > 120 * 1200 { r.failures.append("Partie \(k): endet nicht"); break }
     }
@@ -67,6 +68,30 @@ func play(_ k: Int, difficulty: Int, fuzz: Bool) -> Report {
         add("Pässe", Double(s.passes)); add("angekommen", Double(s.completed)); add("Fouls", Double(s.fouls)); add("Ecken", Double(s.corners))
     }
     return r
+}
+
+// Elfmeter-Statistik: SimCheck 400 1 elfer [solo]. solo: Team 0 schießt als Mensch halbhoch in die Ecke.
+if args.contains("elfer") {
+    let n = Int(args[1])!, solo = args.contains("solo")
+    var hit = 0, held = 0
+    for k in 0..<n {
+        let m = Match(home: TeamInfo.all[0], away: TeamInfo.all[1], human: [solo, false], difficulty: Int(args[2])!, seed: UInt64(k + 1))
+        m.step(); m.provoke(.penalty, team: 0)
+        var flown = false, saved = false
+        for _ in 0..<120 * 20 {
+            if solo, let q = m.penalty {
+                var i = PadInput(); i.move = V2(abs(q.aim.x) < 2.7 ? (k % 2 == 0 ? 1 : -1) : 0, 0)
+                i.shoot = q.stage == .aim && q.t > 0.8 && q.power < 0.6; m.inputs[0] = i
+            }
+            m.step()
+            if m.events.contains(where: { if case .save = $0 { return true }; return false }) { saved = true }
+            m.events.removeAll()
+            if m.penalty?.stage == .flight { flown = true } else if flown { break }
+        }
+        if m.score[0] == 1 { hit += 1 } else if saved { held += 1 }
+    }
+    print("Elfmeter: \(hit * 100 / n) % drin, \(held * 100 / n) % gehalten, \((n - hit - held) * 100 / n) % verschossen")
+    exit(0)
 }
 
 let n = args.count > 1 ? Int(args[1])! : 60, difficulty = args.count > 2 ? Int(args[2])! : 1, fuzz = args.contains("fuzz")
